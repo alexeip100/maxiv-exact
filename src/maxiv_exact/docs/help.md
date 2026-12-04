@@ -343,7 +343,7 @@ This legacy document is retained for older documentation references; the two Hel
 
 ### Reference Spectra Library
 
-The app ships with a small reference library file `library.h5`. You can add your own reference spectra and load them
+The app ships with a small reference library file `library.h5`. EXACT copies it to your application data folder on first use and saves changes in that personal copy. You can add your own reference spectra and load them
 together with measured curves in the **Plotted Data** tab.
 
 - **Add to reference library:** click the **bookmark** button in the Plotted curve list to save a curve into `library.h5`
@@ -352,7 +352,7 @@ together with measured curves in the **Plotted Data** tab.
   - Select one or more references and click **OK** to load them into the Plotted Data plot.
   - **Delete reference:** deletes the selected reference from `library.h5` after a confirmation prompt (**permanent**).
 
-> Tip: If you want a fully custom curated library, keep a backup copy of `library.h5` and/or version it with Git.
+> Back up your personal `library.h5` in the EXACT application data folder. EXACT keeps an existing personal file as-is. When upgrading an older wheel installation, back up a customized `library.h5` from the installed package before replacing the package. The README describes how to restore or migrate the saved file.
 
 ### Export / Import
  

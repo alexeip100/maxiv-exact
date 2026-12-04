@@ -364,16 +364,17 @@ def test_raw_library_drop_and_select_y(viewer):
     from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QTreeWidgetItemIterator
 
-    path = Path(viewer._get_library_path())
-    if not path.is_file():
-        pytest.skip("Reference library is unavailable in this checkout.")
+    path = Path(__file__).resolve().parents[1] / "src/maxiv_exact/library.h5"
     before = sha256(path.read_bytes()).digest()
     root = drop_hdf5_in_raw_data(viewer, path)
-    spectra = root.child(0)
-    assert spectra.text(0) == "spectra"
-    spectra.setExpanded(True)
+    compound = root
+    for name in ("spectra", "O", "K", "CuO"):
+        compound.setExpanded(True)
+        compound = next(compound.child(i) for i in range(compound.childCount())
+                        if compound.child(i).text(0) == name)
+    compound.setExpanded(True)
     for i, identifier in enumerate(("000001", "000002")):
-        entry = spectra.child(i)
+        entry = compound.child(i)
         assert entry.text(0) == identifier
         entry.setExpanded(True)
         assert entry.child(0).text(0) == "x"
@@ -404,7 +405,7 @@ def test_raw_library_drop_and_select_y(viewer):
             np.testing.assert_array_equal(line.get_xdata(), group["x"][:])
             np.testing.assert_array_equal(line.get_ydata(), group["y"][:])
         assert line.get_label() == names[key]
-    spectra.child(0).child(1).setCheckState(0, Qt.CheckState.Unchecked)
+    compound.child(0).child(1).setCheckState(0, Qt.CheckState.Unchecked)
     assert len(viewer.raw_ax.lines) == 1
     assert viewer.raw_ax.lines[0].dataset_key.endswith("/000002/y")
     viewer.update_plot_processed()
@@ -630,3 +631,101 @@ def test_raw_nested_library_drop_and_metadata(viewer, tmp_path):
                       if line.dataset_key.endswith("instrument/status_values"))
     np.testing.assert_array_equal(standalone.get_xdata(), [0, 1])
     assert sha256(file_path.read_bytes()).digest() == before
+
+
+def test_experimental_reference_browser_and_csv(viewer, tmp_path, monkeypatch):
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QDialog, QMessageBox
+
+    from maxiv_exact.experimental_library import ExperimentalLibrary
+    from maxiv_exact.reference_library import ReferenceLibrary
+    from maxiv_exact.widgets.library_browser_dialog import LibraryBrowserDialog
+    from maxiv_exact.widgets.library_dialog import AddToLibraryDialog
+
+    path = tmp_path / "personal" / "library.h5"
+    monkeypatch.setattr(viewer, "_get_library_path", lambda: path)
+    seed = Path(__file__).resolve().parents[1] / "src/maxiv_exact/library.h5"
+    checksum = sha256(seed.read_bytes()).digest()
+
+    def respond(parent, title, *args):
+        return QMessageBox.StandardButton.Yes if title == "Delete reference" else QMessageBox.StandardButton.Ok
+
+    monkeypatch.setattr(QMessageBox, "warning", respond)
+    monkeypatch.setattr(QMessageBox, "information", respond)
+    monkeypatch.setattr(QMessageBox, "question", respond)
+
+    def choose_rows(rows, delete=False):
+        def execute(dialog):
+            def interact():
+                for index in rows:
+                    dialog.list_widget.item(index).setSelected(True)
+                if delete:
+                    dialog.btn_delete.click()
+                    dialog.reject()
+                else:
+                    dialog.button_box.button(dialog.button_box.StandardButton.Ok).click()
+
+            QTimer.singleShot(0, interact)
+            return QDialog.exec(dialog)
+
+        monkeypatch.setattr(LibraryBrowserDialog, "exec", execute)
+
+    choose_rows((0, 2))
+    viewer.load_reference_button.click()
+    reader = ReferenceLibrary(path)
+    entries = reader.entries()
+    keys = list(viewer.plotted_lines)
+    assert len(keys) == 2
+    for key, entry in zip(keys, (entries[0], entries[2]), strict=True):
+        x, y = reader.load(entry)
+        np.testing.assert_array_equal(viewer.original_line_data[key][0], x)
+        np.testing.assert_array_equal(viewer.original_line_data[key][1], y)
+        assert viewer.custom_labels[key] == entry.label
+        meta = viewer.plotted_metadata[key]
+        assert meta["reference_provenance"]["source_file"] == entry.metadata["source_file"]
+        assert meta["source_file"] == str(path.resolve())
+
+    choose_rows((0,))
+    viewer.load_reference_button.click()
+    duplicate_key = next(reversed(viewer.plotted_lines))
+    assert duplicate_key not in keys
+    viewer.on_curve_remove_requested(duplicate_key)
+    viewer.change_curve_visibility(keys[1], False)
+    viewer.legend_mode_combo.setCurrentText("User-defined")
+    output = tmp_path / "reference.csv"
+    monkeypatch.setattr(viewer, "_csv_save_dialog", lambda *args: str(output))
+    viewer.export_ascii_plotted()
+    csv_data = np.loadtxt(output, delimiter=",", skiprows=1)
+    np.testing.assert_allclose(csv_data[:, 0], viewer.original_line_data[keys[0]][0])
+
+    # The included O and Cu references have separate edges. Use overlapping
+    # native grids for a combined export through the same viewer.
+    writer = ExperimentalLibrary(path)
+    grid = viewer.original_line_data[keys[0]][0][1:-1:2] + 0.01
+    viewer._add_reference_curve_to_plotted(
+        "measurement", grid, np.arange(grid.size), "Sample",
+        {"is_reference": False, "source_file": "measurement.h5", "source_entry": "entry9"},
+    )
+
+    def add_metadata(dialog):
+        def interact():
+            dialog.compound_edit.setText("Test specimen")
+            dialog.resolution_edit.setText("40")
+            dialog.button_box.button(dialog.button_box.StandardButton.Ok).click()
+
+        QTimer.singleShot(0, interact)
+        return QDialog.exec(dialog)
+
+    monkeypatch.setattr(AddToLibraryDialog, "exec", add_metadata)
+    viewer.on_add_to_library_requested("measurement")
+    assert len(reader.entries()) == len(entries) + 1
+    assert writer.check_add(reader.entries()[-1].metadata)[0]
+    viewer.export_ascii_plotted()
+    combined = np.loadtxt(output, delimiter=",", skiprows=1)
+    assert combined.shape[1] == 3
+    assert grid.min() <= combined[0, 0] <= combined[-1, 0] <= grid.max()
+
+    choose_rows((len(entries),), delete=True)
+    viewer.load_reference_button.click()
+    assert len(reader.entries()) == len(entries)
+    assert sha256(seed.read_bytes()).digest() == checksum

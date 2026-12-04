@@ -154,3 +154,27 @@ python -m pytest
 **License:** MIT
 
 Copyright (c) 2026 Alexei Preobrajenski, MAX IV Laboratory. See [LICENSE](LICENSE).
+
+## Experimental reference library
+
+EXACT stores the writable experimental library as `library.h5` in its Qt
+application data folder (for example, `%APPDATA%\MAX IV\EXACT` on Windows).
+On first use, EXACT copies the package-local library, including any legacy
+user additions that are still present. An existing personal library takes
+precedence. Package updates leave that file alone, and new bundled spectra
+are not added to it automatically.
+
+If you customized the package-local library in an older wheel installation,
+back up that file **before** uninstalling or upgrading. The package installer
+may replace it. To restore the saved file, place it in the EXACT application
+data folder as `library.h5` before first use. If the destination already
+exists, back it up and choose which copy to keep. EXACT can read and edit
+the old flat format.
+
+To convert a saved flat file, run the following command and choose a new
+destination. The command verifies the copy and leaves the input in place.
+Close EXACT before exchanging a personal library file.
+
+```sh
+python -m maxiv_exact.experimental_library path/to/legacy.h5 path/to/migrated/library.h5
+```
