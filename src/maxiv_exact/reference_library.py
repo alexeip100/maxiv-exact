@@ -129,7 +129,6 @@ class ReferenceLibrary:
     def _group(self, file, entry):
         if entry.library_path != self.path:
             raise ValueError("Spectrum belongs to a different reference library")
-        library_version(file)
         return file[entry.group_path]
 
     def entry_at(self, group_path):
@@ -147,13 +146,22 @@ class ReferenceLibrary:
 
     def energy(self, entry):
         with h5py.File(self.path, "r") as file:
+            library_version(file)
             x, _ = spectrum_datasets(self._group(file, entry))
             return x[...]
 
     def load(self, entry):
+        return self.load_many((entry,))[0]
+
+    def load_many(self, entries):
+        """Read selected array pairs with one read-only file open."""
         with h5py.File(self.path, "r") as file:
-            x, y = spectrum_datasets(self._group(file, entry))
-            return x[...], y[...]
+            library_version(file)
+            arrays = []
+            for entry in entries:
+                x, y = spectrum_datasets(self._group(file, entry))
+                arrays.append((x[...], y[...]))
+            return arrays
 
     def information(self):
         with h5py.File(self.path, "r") as file:

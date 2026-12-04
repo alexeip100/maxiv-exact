@@ -14,10 +14,11 @@ from PyQt6.QtWidgets import (
 )
 
 from ..appearance import SETTINGS_APPLICATION, SETTINGS_ORGANIZATION
-from ..hdf5_metadata import format_hdf5_value
 from ..literature_library import read_literature_terms
 from ..reference_library import ReferenceLibrary, text
 from .literature_terms_dialog import LiteratureTermsDialog, accept_literature_terms
+from .reference_metadata import ReferenceMetadata
+from .spectrum_preview import SpectrumPreview
 
 
 _ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError)
@@ -78,6 +79,7 @@ class SpectrumPane(QWidget):
         super().__init__()
         self.library = None
         self.terms = None
+        self._preview_arrays = {}
         self.layout = QVBoxLayout(self)
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -86,19 +88,24 @@ class SpectrumPane(QWidget):
         self.controls = QHBoxLayout()
         self.layout.addLayout(self.controls)
 
-        self.splitter = QSplitter()
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
         self.layout.addWidget(self.splitter, 1)
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.splitter.addWidget(self.tree)
+        self.preview = SpectrumPreview()
+        self.splitter.addWidget(self.preview)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         details = QWidget()
         scroll.setWidget(details)
         self.splitter.addWidget(scroll)
-        self.splitter.setSizes([330, 395])
+        self.splitter.setSizes([295, 540, 330])
+        self.splitter.setStretchFactor(1, 1)
         panel = QVBoxLayout(details)
         self.essential = QLabel()
         self.essential.setWordWrap(True)
@@ -111,23 +118,20 @@ class SpectrumPane(QWidget):
         self.full_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.full_button.setCheckable(True)
         panel.addWidget(self.full_button, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.full = QLabel()
-        self.full.setTextFormat(Qt.TextFormat.PlainText)
-        self.full.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.full.setWordWrap(True)
-        self.full.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.full = ReferenceMetadata()
         panel.addWidget(self.full)
         panel.addStretch()
         self.full_button.toggled.connect(self._show_full)
         self._show_full(False)
-        self.tree.itemSelectionChanged.connect(self._update_metadata)
+        self.tree.itemSelectionChanged.connect(self._update_selection)
         self.set_library(None, [], "")
 
     def set_library(self, library, entries, message="", *, terms=None):
         self.library = library
         self.terms = terms
+        self._preview_arrays.clear()
         self.tree.clear()
-        self._update_metadata()
+        self._update_selection()
         self.status.setText(message)
         self.status.setVisible(bool(message))
         self.splitter.setVisible(bool(entries))
@@ -164,10 +168,39 @@ class SpectrumPane(QWidget):
 
     def _show_full(self, expanded):
         self.full_button.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
-        self.full.setVisible(expanded)
-
-    def _update_metadata(self):
         entries = self.selected()
+        self.full.set_entry(entries[0] if expanded and len(entries) == 1 else None)
+        self.full.setVisible(expanded and len(entries) == 1)
+
+    def _update_selection(self):
+        entries = self.selected()
+        self._update_preview(entries)
+        self._update_metadata(entries)
+
+    def _update_preview(self, entries):
+        if not entries:
+            self._preview_arrays.clear()
+            self.preview.show_spectra([])
+            return
+        try:
+            if self.terms and not self.terms.matches_file():
+                raise ValueError("The library changed while browsing.")
+            pending = [entry for entry in entries if entry.group_path not in self._preview_arrays]
+            if pending:
+                for entry, arrays in zip(pending, self.library.load_many(pending), strict=True):
+                    self._preview_arrays[entry.group_path] = arrays
+            self._preview_arrays = {
+                entry.group_path: self._preview_arrays[entry.group_path] for entry in entries
+            }
+        except _ERRORS:
+            self._preview_arrays.clear()
+            self.preview.show_spectra([], "The selected spectra could not be previewed.")
+            return
+        self.preview.show_spectra([
+            (entry, display_label(entry), *self._preview_arrays[entry.group_path]) for entry in entries
+        ])
+
+    def _update_metadata(self, entries):
         single = len(entries) == 1
         self.full_button.setVisible(single)
         self.full.setVisible(single and self.full_button.isChecked())
@@ -176,7 +209,7 @@ class SpectrumPane(QWidget):
             self.essential.setText(
                 f"{len(entries)} spectra selected" if entries else "Select a spectrum to view its metadata."
             )
-            self.full.clear()
+            self.full.set_entry(None)
             return
         entry = entries[0]
         attrs = entry.metadata
@@ -189,21 +222,18 @@ class SpectrumPane(QWidget):
 
         add_row("Detection mode", escape(text(attrs.get("detection_mode") or attrs.get("detector"))))
         try:
-            if self.terms and not self.terms.matches_file():
-                raise ValueError("The library changed while browsing.")
-            x = self.library.energy(entry)
+            x, _ = self._preview_arrays[entry.group_path]
+        except KeyError:
+            pass
+        else:
             finite = x[np.isfinite(x)]
             if finite.size:
                 units = text(attrs.get("x_units"))
                 add_row("Photon-energy range", escape(f"{finite.min():.6g}–{finite.max():.6g} {units}".strip()))
-        except _ERRORS:
-            pass
         add_row("Publication", publication_reference(attrs))
         self.essential.setText("<p>" + "</p><p>".join(sections) + "</p>")
-        identifier = entry.group_path.rsplit("/", 1)[-1]
-        rows = [f"Spectrum ID: {identifier}", f"HDF5 path: {entry.group_path}"]
-        rows.extend(f"{name}: {format_hdf5_value(value)}" for name, value in sorted(attrs.items()))
-        self.full.setText("\n\n".join(rows))
+        if self.full_button.isChecked():
+            self.full.set_entry(entry)
 
 
 class LibraryBrowserDialog(QDialog):
@@ -214,7 +244,8 @@ class LibraryBrowserDialog(QDialog):
         self._selection = None
         self.settings = QSettings(SETTINGS_ORGANIZATION, SETTINGS_APPLICATION)
         self.setWindowTitle("Load reference")
-        self.resize(800, 570)
+        available = self.screen().availableGeometry()
+        self.resize(min(1200, available.width() - 24), min(640, available.height() - 56))
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)

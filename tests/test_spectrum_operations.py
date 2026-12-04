@@ -669,6 +669,9 @@ def test_experimental_reference_browser_and_csv(viewer, tmp_path, monkeypatch):
                 pane = dialog.experimental
                 assert pane.essential.text() == "Select a spectrum to view its metadata."
                 assert pane.full_button.isHidden()
+                assert not pane.preview.axes.axison and pane.preview.legend.isHidden()
+                assert pane.preview.axes.texts[0].get_text() == "Select one or more spectra to preview."
+                plotted_before = set(viewer.plotted_lines)
                 for index in rows:
                     records[f"{index + 1:06}"].setSelected(True)
                 if len(rows) == 1:
@@ -677,6 +680,11 @@ def test_experimental_reference_browser_and_csv(viewer, tmp_path, monkeypatch):
                 else:
                     assert pane.essential.text() == f"{len(rows)} spectra selected"
                     assert pane.full_button.isHidden()
+                assert len(pane.preview.axes.lines) == len(rows)
+                assert pane.preview.axes.axison and not pane.preview.legend.isHidden()
+                assert pane.preview.axes.get_xlabel() == "Photon energy (eV)"
+                assert pane.preview.axes.get_ylabel() == "Intensity"
+                assert set(viewer.plotted_lines) == plotted_before
                 if delete:
                     dialog.btn_delete.click()
                     dialog.reject()
@@ -756,7 +764,7 @@ def test_experimental_reference_browser_and_csv(viewer, tmp_path, monkeypatch):
 def test_literature_access_and_restrictions(viewer, tmp_path, monkeypatch):
     from PyQt6.QtCore import QSettings, QTimer, Qt
     from PyQt6.QtTest import QTest
-    from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QTreeWidgetItemIterator
+    from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QMessageBox, QTreeWidgetItemIterator
 
     from maxiv_exact.hdf5_worker import scan_file
     from maxiv_exact.literature_library import read_literature_terms
@@ -775,7 +783,10 @@ def test_literature_access_and_restrictions(viewer, tmp_path, monkeypatch):
             record["y"] = [index, 0.1, 0.5]
             record.attrs.update(element="O", edge="K", compound=compound,
                                 label=f"Curated {index}", detector="TEY", x_units="eV",
-                                doi="10.0000/example", authors="Test author", year=2020)
+                                y_units="eV^-1", doi="10.0000/example", authors="Test author", year=2020,
+                                area_normalization_interval_relative_eV=[-2.2928942720250234, 4.667105727974899],
+                                normalization_peak_eV=431.97956746631564, tiny_value=1.234567e-12,
+                                unfamiliar_identifier="000035")
 
     app = QApplication.instance()
     monkeypatch.setattr(app, "_accepted_literature_terms", set(), raising=False)
@@ -838,19 +849,48 @@ def test_literature_access_and_restrictions(viewer, tmp_path, monkeypatch):
     pane = dialog.literature
     assert pane.essential.text() == "Select a spectrum to view its metadata."
     assert pane.full_button.isHidden()
+    assert not pane.preview.axes.axison and pane.preview.legend.isHidden()
+    assert pane.preview.axes.texts[0].get_text() == "Select one or more spectra to preview."
+    library_checksum = sha256(path.read_bytes()).digest()
     QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                      tree.visualItemRect(items[0]).center())
     assert "https://doi.org/10.0000/example" in pane.essential.text()
     assert "Photon-energy range" in pane.essential.text()
+    assert len(pane.preview.axes.lines) == 1
+    assert pane.preview.axes.get_ylabel() == "Intensity (eV^-1)"
     assert not pane.full_button.isChecked()
     pane.full_button.click()
-    assert "/spectra/O/K/CuO/000001" in pane.full.text()
+    properties = {label.text().replace("\u200b", ""): label.toolTip()
+                  for label in pane.full.findChildren(QLabel)}
+    assert "/spectra/O/K/CuO/000001" in properties
+    assert "000001" in properties and "000035" in properties
+    assert "Identification" in properties and "Other metadata" in properties
+    assert "Relative normalization interval" in properties
+    assert "-2.2928942720250234" in properties["−2.293 to 4.667 eV"]
+    assert "normalization_peak_eV" in properties["431.980 eV"]
+    assert "431.97956746631564" in properties["431.980 eV"]
+    assert "1.2346e−12" in properties
+    pane.full_button.click()
+    assert pane.full.isHidden()
+    pane.full_button.click()
     for index, modifier in ((1, Qt.KeyboardModifier.ControlModifier), (2, Qt.KeyboardModifier.ShiftModifier)):
         QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, modifier,
                          tree.visualItemRect(items[index]).center())
         assert pane.essential.text() == f"{index + 1} spectra selected"
         assert pane.full_button.isHidden() and pane.full.isHidden()
+        assert len(pane.preview.axes.lines) == index + 1
+    ax = pane.preview.axes
+    assert len({line.get_color() for line in ax.lines}) == 3
+    assert {line.get_label() for line in ax.lines} == {item.text(0) for item in items}
+    for line, entry in zip(ax.lines, pane.selected(), strict=True):
+        np.testing.assert_array_equal(line.get_data(), pane.library.load(entry))
+    assert ax.get_xlim()[0] < 531.1 < 533.0 < ax.get_xlim()[1]
+    assert ax.get_ylim()[0] < 0.1 < 3.0 < ax.get_ylim()[1]
+    assert not viewer.plotted_lines
+    assert sha256(path.read_bytes()).digest() == library_checksum
     tree.clearSelection()
+    assert not ax.axison and not ax.lines and pane.preview.legend.isHidden()
+    assert ax.texts[0].get_text() == "Select one or more spectra to preview."
     assert pane.essential.text() == "Select a spectrum to view its metadata."
     assert pane.full_button.isHidden() and pane.full.isHidden()
     items[2].setSelected(True)

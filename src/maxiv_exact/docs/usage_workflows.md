@@ -295,7 +295,7 @@ Use reference spectra to compare your data with an experimental standard, a prev
 1. Click **Load reference** in Plotted Data. **Experimental** opens first.
 2. For literature spectra, open **Literature**, click **Locate library…** if needed, and accept the conditions of use for this session. EXACT remembers the path.
 3. Expand the tree by element and edge. Select one spectrum to inspect its details or expand **Full metadata** to see its complete record.
-4. Select spectra with Ctrl or Shift and click **Load selected**. Style or reorder them alongside measured curves. Graphical export includes the visual overlay. CSV export excludes literature curves.
+4. Select spectra with Ctrl or Shift to overlay them in the preview. Click **Load selected** to add them to Plotted Data, where you can style or reorder them alongside measured curves. Graphical export includes the visual overlay. CSV export excludes literature curves.
 5. To remove an experimental entry permanently, select it and click **Delete reference** in the **Experimental** tab.
 
 A reference overlay is an aid to comparison, not an automatic chemical-state assignment. Differences in energy calibration, resolution, normalization, geometry, and sample conditions can all matter.

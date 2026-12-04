@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from PyQt6.QtCore import QStandardPaths
-from PyQt6.QtWidgets import QDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from .experimental_library import ExperimentalLibrary, initialize_personal_library
 from .literature_library import is_literature_curve
@@ -29,6 +29,10 @@ class LibraryMixin:
         return initialize_personal_library(path, seed)
 
     def _warn_experimental_library(self):
+        app = QApplication.instance()
+        if getattr(app, "_experimental_library_warning_shown", False):
+            return
+        app._experimental_library_warning_shown = True
         QMessageBox.warning(
             self, "Reference library (experimental)",
             "The reference-data library functionality is in an early, experimental state. "
@@ -37,7 +41,6 @@ class LibraryMixin:
         )
 
     def on_add_to_library_requested(self, storage_key):
-        self._warn_experimental_library()
         if not storage_key:
             return
 
