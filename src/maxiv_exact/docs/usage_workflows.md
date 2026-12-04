@@ -254,7 +254,7 @@ A typical “figure-making” rhythm:
 ---
 
 ## Export plotted curves to CSV (Export/Import → Export CSV)
-Exporting from Plotted Data is for when you have *a set* of curves and you want them in one tidy CSV.
+Exporting from Plotted Data saves eligible visible curves in one CSV. EXACT reports any literature reference curves it excludes. If only literature curves are visible, no CSV is created.
 
 Before you export, decide how you want the columns to be named:
 - **User-defined** legend → your custom names become headers.
@@ -283,7 +283,7 @@ The curves appear in the plotted list and on the plot, ready for styling and exp
 ---
 
 ## Use reference spectra (Load reference)
-References are for the moments when you want a known spectrum on top of your data—an internal standard, a literature/reference spectrum that you have imported, or a saved “good sample” spectrum.
+Use reference spectra to compare your data with an experimental standard, a previously saved measurement, or an exploratory literature spectrum.
 
 ### Save one of your curves as a reference
 1. First send the processed curve to **Plotted Data**.
@@ -292,10 +292,11 @@ References are for the moments when you want a known spectrum on top of your dat
 4. Confirm to store the spectrum in the local reference library.
 
 ### Load references for comparison
-1. Click **Load reference** in Plotted Data.  
-2. Pick one or more references and confirm.  
-3. They are added to the plotted set so you can style, reorder, or export them together with measured curves.
-4. If you are cleaning up the library, **Delete reference** is available inside the same dialog. Deletion is permanent, so keep a backup of a carefully curated `library.h5`.
+1. Click **Load reference** in Plotted Data. **Experimental** opens first.
+2. For literature spectra, open **Literature**, click **Locate library…** if needed, and accept the conditions of use for this session. EXACT remembers the path.
+3. Expand the tree by element and edge. Select one spectrum to inspect its details or expand **Full metadata** to see its complete record.
+4. Select spectra with Ctrl or Shift and click **Load selected**. Style or reorder them alongside measured curves. Graphical export includes the visual overlay. CSV export excludes literature curves.
+5. To remove an experimental entry permanently, select it and click **Delete reference** in the **Experimental** tab.
 
 A reference overlay is an aid to comparison, not an automatic chemical-state assignment. Differences in energy calibration, resolution, normalization, geometry, and sample conditions can all matter.
 

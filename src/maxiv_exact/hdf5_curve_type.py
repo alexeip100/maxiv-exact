@@ -44,6 +44,15 @@ def _attribute_text(value):
     return value.strip() if isinstance(value, str) else ""
 
 
+def experimental_reference_version(file):
+    attrs = file.attrs
+    if "library_version" in attrs and "created_with" in attrs:
+        version = _attribute_text(attrs["library_version"])
+        if version in {"1.0", "2.0"} and _attribute_text(attrs["created_with"]) in {"maxiv_exact", "flexpes_nexafs"}:
+            return version
+    return None
+
+
 def paired_raw_axis(file, y_path: str, length: int):
     """Return the stored sibling x, axis label, and stored spectrum title."""
     parent, _, name = y_path.strip("/").rpartition("/")
@@ -61,11 +70,7 @@ def paired_raw_axis(file, y_path: str, length: int):
 
     units = _attribute_text(x.attrs.get("units", x.attrs.get("unit", group.attrs.get("x_units", ""))))
     # Experimental reference libraries have historically used photon energy in eV.
-    library_record = (
-        parent.startswith("spectra/")
-        and _attribute_text(file.attrs.get("library_version")) in {"1.0", "2.0"}
-        and _attribute_text(file.attrs.get("created_with")) in {"maxiv_exact", "flexpes_nexafs"}
-    )
+    library_record = parent.startswith("spectra/") and experimental_reference_version(file)
     if units.casefold() == "ev" or (not units and library_record):
         label = "Photon energy (eV)"
     else:

@@ -21,12 +21,13 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
 
-from .data import DataMixin
+from .data import DataMixin, REFERENCE_RECORD_ROLE
 from .processing import ProcessingMixin
 from .plotting import PlottingMixin
 from .ui_treeviews import TreeViewMixin
 from .export import ExportMixin
 from .library import LibraryMixin
+from .literature_library import is_literature_curve
 from .nexafs_fit.group import GROUP_REQUIRED
 from .self_absorption_controller import SelfAbsorptionMixin
 from .channel_setup import ChannelConfigManager, ChannelSetupDialog
@@ -1492,17 +1493,29 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
             if tree is None:
                 return
             item = tree.itemAt(pos)
-            # Only top-level items (files) should show the Close action
-            if item is None or item.parent() is not None:
+            if item is None:
                 return
             data = item.data(0, Qt.ItemDataRole.UserRole)
             if not isinstance(data, tuple) or len(data) != 2:
                 return
             abs_path, hdf5_path = data
-            # File-level items have an abs_path and empty internal HDF5 path
-            if not abs_path or hdf5_path:
+            if hdf5_path:
+                if abs_path not in getattr(self, "_direct_literature_files", {}):
+                    return
+                spectrum = item if item.data(0, REFERENCE_RECORD_ROLE) else item.parent()
+                if spectrum is None or not spectrum.data(0, REFERENCE_RECORD_ROLE):
+                    return
+                if spectrum is not item and hdf5_path.rsplit("/", 1)[-1] != "y":
+                    return
+                _, group_path = spectrum.data(0, Qt.ItemDataRole.UserRole)
+                menu = QMenu(tree)
+                load = menu.addAction("Load spectrum into Plotted Data")
+                if menu.exec(tree.viewport().mapToGlobal(pos)) == load:
+                    self.pass_literature_hdf5_spectrum(abs_path, group_path)
                 return
 
+            if not abs_path or item.parent() is not None:
+                return
             menu = QMenu(tree)
             close_action = menu.addAction("Close")
             chosen = menu.exec(tree.viewport().mapToGlobal(pos))
@@ -1696,6 +1709,14 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
                             visible_keys.append(key)
             except Exception:
                 pass
+
+            metadata = getattr(self, "plotted_metadata", {})
+            eligible = [key for key in visible_keys if not is_literature_curve(metadata.get(key, {}))]
+            if len(eligible) != len(visible_keys):
+                QMessageBox.information(self, "PCA transfer", "Literature reference curves are excluded from PCA transfer.")
+                if not eligible:
+                    return
+                visible_keys = eligible
 
             # If nothing is selected/visible, allow launching the decomposition app anyway
             # (useful for loading external CSV datasets directly in the decomp app).

@@ -348,9 +348,11 @@ together with measured curves in the **Plotted Data** tab.
 
 - **Add to reference library:** click the **bookmark** button in the Plotted curve list to save a curve into `library.h5`
   together with metadata (element, edge, compound, resolution, comments, etc.).
-- **Load reference:** opens a dialog listing spectra stored in `library.h5`.
-  - Select one or more references and click **OK** to load them into the Plotted Data plot.
-  - **Delete reference:** deletes the selected reference from `library.h5` after a confirmation prompt (**permanent**).
+- **Load reference:** opens the **Experimental** tab. Expand an element, edge and compound as needed. Select spectra with Ctrl or Shift and click **Load selected**. Select one spectrum to see its details in the right panel. With multiple spectra selected, the panel shows the selection count. **Full metadata** includes the original spectrum ID and HDF5 path.
+- **Delete reference:** deletes the selected experimental reference after confirmation.
+- **Literature:** use **Locate library…** to select a separately maintained literature HDF5 file. EXACT remembers its location. Review and accept its conditions of use for each application session. **Disclaimer** reopens the text.
+- Literature spectra support exploratory interpretation and visual comparison. Consult original publications and verify spectra independently before drawing scientific conclusions. Literature curves can be plotted and included in graphical exports. EXACT excludes them from numerical CSV export and PCA transfer, and prevents saving them to the experimental library.
+- You can also open a recognized literature HDF5 file directly. EXACT asks for the same session acceptance before showing its contents. Right-click a spectrum group or its `y` dataset and choose **Load spectrum into Plotted Data**. The tree displays stored spectrum labels and retains the original IDs and paths in tooltips and **Attributes**.
 
 > Back up your personal `library.h5` in the EXACT application data folder. EXACT keeps an existing personal file as-is. When upgrading an older wheel installation, back up a customized `library.h5` from the installed package before replacing the package. The README describes how to restore or migrate the saved file.
 
@@ -358,7 +360,7 @@ together with measured curves in the **Plotted Data** tab.
  
 Opens a menu:
 
-- **Export CSV:** export the curves currently shown in the Plotted Data tab as CSV.
+- **Export CSV:** export eligible curves currently shown in Plotted Data. EXACT reports any literature curves it excludes. If the selection contains only literature curves, it creates no CSV.
     - Column headers are derived from the **Legend** mode in Plotted Data:
       - **Entry number** → headers are the entry numbers.
       - **User-defined** → headers are the user-assigned curve names.

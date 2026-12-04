@@ -126,12 +126,33 @@ class ReferenceLibrary:
                 ))
         return sorted(entries, key=lambda entry: entry.group_path.rsplit("/", 1)[-1])
 
-    def load(self, entry):
+    def _group(self, file, entry):
         if entry.library_path != self.path:
             raise ValueError("Spectrum belongs to a different reference library")
+        library_version(file)
+        return file[entry.group_path]
+
+    def entry_at(self, group_path):
+        group_path = "/" + group_path.lstrip("/")
         with h5py.File(self.path, "r") as file:
-            library_version(file)
-            x, y = spectrum_datasets(file[entry.group_path])
+            version = library_version(file)
+            if (not group_path.startswith("/spectra/")
+                    or group_path.count("/") != (2 if version == LEGACY_VERSION else 5)):
+                raise ValueError("Select a reference spectrum or its y dataset.")
+            group = file[group_path]
+            spectrum_datasets(group)
+            metadata = dict(group.attrs)
+            return ReferenceEntry(self.path, group_path,
+                                  spectrum_title(metadata, group_path.rsplit("/", 1)[-1]), metadata)
+
+    def energy(self, entry):
+        with h5py.File(self.path, "r") as file:
+            x, _ = spectrum_datasets(self._group(file, entry))
+            return x[...]
+
+    def load(self, entry):
+        with h5py.File(self.path, "r") as file:
+            x, y = spectrum_datasets(self._group(file, entry))
             return x[...], y[...]
 
     def information(self):

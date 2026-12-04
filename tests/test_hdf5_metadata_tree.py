@@ -142,7 +142,8 @@ def test_literature_groups_keep_provenance_and_published_axis(tmp_path, monkeypa
     path = tmp_path / "reference.h5"
     entry_path = "spectra/Cu/L2,3/Cu/000036"
     with h5py.File(path, "w") as file:
-        file.attrs.update(database_role="master", master_database_version="2.0")
+        file.attrs.update(library_version="2.0", database_role="master", master_database_version="2.0")
+        file["documentation/disclaimer"] = "Example terms\n\n### Acceptance statement\n\nI agree."
         spectrum = file.create_group(entry_path)
         spectrum.attrs.update(
             label="Cu metal", x_units="eV", electronic_environment="Metallic Cu",
@@ -153,7 +154,7 @@ def test_literature_groups_keep_provenance_and_published_axis(tmp_path, monkeypa
         spectrum.create_dataset("x", data=[930., 931., 932.])
         spectrum.create_dataset("y", data=[1., 2., 4.])
         file.copy(spectrum, spectrum.parent, name="000037")
-        spectrum.parent["000037"].attrs["proposed_energy_shift_eV"] = 0.0
+        spectrum.parent["000037"].attrs.update(proposed_energy_shift_eV=0.0, label="Cu metal replicate")
 
     def child(parent, name):
         return next(parent.child(i) for i in range(parent.childCount())
@@ -162,9 +163,10 @@ def test_literature_groups_keep_provenance_and_published_axis(tmp_path, monkeypa
     app = QApplication.instance() or QApplication([])
     viewer = HDF5Viewer()
     try:
+        monkeypatch.setattr("maxiv_exact.data.accept_literature_terms", lambda *_: True)
         viewer._apply_loaded_hdf5_payload(scan_file(path))
         item = viewer.tree.topLevelItem(0)
-        for name in entry_path.split("/"):
+        for name in ("spectra", "Cu", "L2,3", "Cu", "Cu metal"):
             item.setExpanded(True)
             item = child(item, name)
         item.setExpanded(True)
@@ -191,7 +193,7 @@ def test_literature_groups_keep_provenance_and_published_axis(tmp_path, monkeypa
         curve, = viewer.raw_ax.lines
         np.testing.assert_array_equal(curve.get_xdata(), [930., 931., 932.])
 
-        zero = child(item.parent(), "000037")
+        zero = child(item.parent(), "Cu metal replicate")
         zero.setExpanded(True)
         zero_attrs = child(zero, "Attributes")
         zero_attrs.setExpanded(True)

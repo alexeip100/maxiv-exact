@@ -5,13 +5,15 @@ from math import isfinite, prod
 import h5py
 import numpy as np
 
-from .hdf5_curve_type import is_plottable_dtype
+from .hdf5_curve_type import experimental_reference_version, is_plottable_dtype
+from .literature_library import is_literature_library
+from .reference_library import text
 
 
 def describe_tree_object(obj):
     group = isinstance(obj, h5py.Group)
     dataset = isinstance(obj, h5py.Dataset)
-    return {
+    description = {
         # The file-loading subprocess can be newer than an already-open viewer.
         "kind": "group" if group else "dataset" if dataset else "other",
         "has_children": group and bool(len(obj)),
@@ -19,6 +21,15 @@ def describe_tree_object(obj):
         "is_1d_dataset": dataset and obj.ndim == 1 and is_plottable_dtype(obj.dtype),
         "is_text_dataset": dataset and h5py.check_string_dtype(obj.dtype) is not None,
     }
+    if group and obj.name.startswith("/spectra/"):
+        parts = obj.name.split("/")
+        version = experimental_reference_version(obj.file)
+        recognized = (len(parts) == {"1.0": 3, "2.0": 6}.get(version)
+                      or is_literature_spectrum(obj))
+        if recognized and "x" in obj and "y" in obj:
+            description["reference_record"] = True
+            description["spectrum_label"] = text(obj.attrs.get("label")).strip()
+    return description
 
 
 def format_hdf5_value(value):
@@ -76,8 +87,7 @@ def is_literature_spectrum(obj):
         and parts[0] == "spectra"
         and parts[-1].isascii()
         and parts[-1].isdecimal()
-        and obj.file.attrs.get("database_role") in ("master", "curated")
-        and obj.file.attrs.get("master_database_version") == "2.0"
+        and is_literature_library(obj.file)
     )
 
 

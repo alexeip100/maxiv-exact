@@ -15,6 +15,9 @@ from .hdf5_metadata import (attribute_preview, compact_text,
                             describe_tree_object, format_hdf5_value,
                             is_literature_spectrum, literature_attribute_groups,
                             literature_attribute_summary)
+from .literature_library import is_literature_library, read_literature_terms
+from .widgets.literature_terms_dialog import accept_literature_terms
+
 logger = logging.getLogger(__name__)
 from importlib.resources import files
 from PyQt6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFileDialog,
@@ -26,9 +29,22 @@ from PyQt6.QtCore import Qt, QTimer, QProcess
 _ATTRIBUTE_ROLE = Qt.ItemDataRole.UserRole + 1
 _TEXT_DATASET_ROLE = Qt.ItemDataRole.UserRole + 2
 _METADATA_SUMMARY_ROLE = Qt.ItemDataRole.UserRole + 3
+REFERENCE_RECORD_ROLE = Qt.ItemDataRole.UserRole + 4
 
 
 class DataMixin:
+    def _accept_direct_literature(self, path):
+        terms = read_literature_terms(path)
+        if not accept_literature_terms(self, terms):
+            return False
+        return terms
+
+    def _direct_literature_terms(self, path):
+        terms = getattr(self, "_direct_literature_files", {}).get(path)
+        if terms and not terms.matches_file(path):
+            raise ValueError("The literature library changed. Close and reopen it to review its conditions of use.")
+        return terms
+
     def _ensure_raw_key_sources(self):
         """Ensure the raw-plot key → sources map exists.
 
@@ -557,6 +573,8 @@ class DataMixin:
                 return
 
             for abs_path in files:
+                if abs_path in getattr(self, "_direct_literature_files", {}):
+                    continue
                 try:
                     with self._open_h5_read(abs_path) as f:
                         visit_counter = [0]
@@ -648,6 +666,8 @@ class DataMixin:
     def close_file(self):
     # No persistent h5py.File handles are kept; just clear state
         self.hdf5_files.clear()
+        getattr(self, "_direct_literature_files", {}).clear()
+        getattr(self, "_literature_raw_data", {}).clear()
         try:
             self._hdf5_all_channel_cache.clear()
         except Exception:
@@ -728,6 +748,14 @@ class DataMixin:
             self.hdf5_files.pop(abs_path, None)
         except Exception:
             pass
+
+        getattr(self, "_direct_literature_files", {}).pop(abs_path, None)
+        literature_raw = getattr(self, "_literature_raw_data", {})
+        for key in list(literature_raw):
+            if key.startswith(abs_path + "##"):
+                literature_raw.pop(key)
+                self.raw_visibility.pop(key, None)
+                getattr(self, "_raw_key_sources", {}).pop(key, None)
 
         # Remove raw/processed data and visibility flags for this file
         try:
@@ -1114,8 +1142,12 @@ class DataMixin:
 
     def _make_hdf5_tree_child(self, abs_path, hdf5_path, display_name, description):
         """Create a real HDF5 item from a worker or lazy-lookup description."""
-        item = QTreeWidgetItem([str(display_name)])
+        item = QTreeWidgetItem([description.get("spectrum_label") or str(display_name)])
         item.setData(0, Qt.ItemDataRole.UserRole, h5load.make_tree_payload(abs_path, hdf5_path))
+        if description.get("reference_record"):
+            item.setData(0, REFERENCE_RECORD_ROLE, True)
+            identifier = hdf5_path.rsplit("/", 1)[-1]
+            item.setToolTip(0, f"Spectrum ID: {identifier}\nHDF5 path: /{hdf5_path.lstrip('/')}")
         if description.get("has_children"):
             item.addChild(QTreeWidgetItem(["(click to expand)"]))
         if description.get("is_1d_dataset"):
@@ -1169,6 +1201,9 @@ class DataMixin:
             row.setToolTip(0, "Select to preview below the plot. Double-click to read the complete value.")
             return row
 
+        if branch.parent().data(0, REFERENCE_RECORD_ROLE):
+            branch.addChildren([make_row("Spectrum ID", None, "reference_id"),
+                                make_row("HDF5 path", None, "reference_path")])
         if not is_literature_spectrum(obj):
             branch.addChildren([make_row(name, name) for name in obj.attrs])
             return
@@ -1234,8 +1269,12 @@ class DataMixin:
 
         # Validate readability before changing application state.
         try:
-            with self._open_h5_read(new_abs_path):
-                pass
+            with self._open_h5_read(new_abs_path) as file:
+                literature = is_literature_library(file)
+            previous = getattr(self, "_direct_literature_files", {}).get(existing_abs_path)
+            if (literature or previous) and (not previous or new_abs_path != existing_abs_path
+                                            or not previous.matches_file(new_abs_path)):
+                raise ValueError("Close and reopen the file to review the literature library's conditions of use.")
         except Exception as exc:
             raise RuntimeError(f"Could not refresh HDF5 file:\n{new_abs_path}\n\n{exc}") from exc
 
@@ -1434,6 +1473,13 @@ class DataMixin:
         """Apply worker-produced plain metadata to Qt widgets in the GUI thread."""
         abs_path = os.path.abspath(str(payload.get("abs_path", "")))
         if not abs_path:
+            return
+        if payload.get("literature_library"):
+            try:
+                if self.load_hdf5_file(abs_path) is not False:
+                    self._hdf5_async_loaded_count = int(getattr(self, "_hdf5_async_loaded_count", 0)) + 1
+            except (OSError, ValueError, RuntimeError) as exc:
+                self._record_hdf5_async_failure(abs_path, str(exc))
             return
         tree = getattr(self, "tree", None)
         try:
@@ -1640,6 +1686,16 @@ class DataMixin:
             try:
                 with self._open_h5_read(abs_path) as f:
                     root_description = describe_tree_object(f)
+                    literature = is_literature_library(f)
+                if literature:
+                    terms = self._accept_direct_literature(abs_path)
+                    if terms is False:
+                        return False
+                    if not terms.matches_file(abs_path):
+                        raise ValueError("The literature file changed while opening it.")
+                    if not hasattr(self, "_direct_literature_files"):
+                        self._direct_literature_files = {}
+                    self._direct_literature_files[abs_path] = terms
             except Exception as exc:
                 raise RuntimeError(f"Could not open HDF5 file:\n{abs_path}\n\n{exc}") from exc
 
@@ -1674,7 +1730,12 @@ class DataMixin:
                 pass
 
             # Ensure this scans internally with short-lived opens too
-            self.populate_norm_channels(abs_path)
+            if not literature:
+                self.populate_norm_channels(abs_path)
+            else:
+                if not hasattr(self, "_hdf5_all_channel_cache"):
+                    self._hdf5_all_channel_cache = {}
+                self._hdf5_all_channel_cache[abs_path] = []
             # Refresh 'All in channel' combo after loading this file
             QTimer.singleShot(0, getattr(self, '_refresh_all_in_channel_combo', lambda: None))
             # Update 'All in channel' combo now that files are loaded
@@ -1743,6 +1804,7 @@ class DataMixin:
             return
         abs_path, hdf5_path = payload
         try:
+            self._direct_literature_terms(abs_path)
             with self._open_h5_read(abs_path) as f:
                 obj = f[hdf5_path] if hdf5_path else f
                 if is_attributes:
@@ -1789,10 +1851,15 @@ class DataMixin:
         if payload is None:
             return None
         abs_path, hdf5_path = payload
+        self._direct_literature_terms(abs_path)
         with self._open_h5_read(abs_path) as file:
             obj = file[hdf5_path] if hdf5_path else file
             if summary:
                 title = f"{hdf5_path or '/'} · {item.text(0)}"
+                if summary == "reference_id":
+                    return title, obj.name.rsplit("/", 1)[-1]
+                if summary == "reference_path":
+                    return title, obj.name
                 return title, literature_attribute_summary(obj.attrs, summary, preview=preview)
             if is_attribute:
                 title = f"{hdf5_path or '/'} · {attribute}"

@@ -16,6 +16,7 @@ os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
 import h5py
 
 from .hdf5_metadata import describe_tree_object
+from .literature_library import is_literature_library
 
 
 def _emit(payload):
@@ -48,6 +49,9 @@ def scan_file(abs_path):
     norm_channels = []
     all_channels = set()
     with _open_h5_read(abs_path) as f:
+        if is_literature_library(f):
+            # Leave spectrum and metadata exposure to the consent-gated GUI path.
+            return {"abs_path": abs_path, "literature_library": True}
         root_has_attributes = bool(len(f.attrs))
         for name in f.keys():
             root_children.append({

@@ -5,6 +5,7 @@ import csv
 import re
 import numpy as np
 from .compat import trapezoid
+from .literature_library import is_literature_curve
 from PyQt6.QtWidgets import QFileDialog, QMessageBox, QDialog
 from PyQt6.QtCore import Qt
 
@@ -123,6 +124,15 @@ class ExportMixin:
             QMessageBox.warning(self, "Export", "No visible curves to export.")
             return
 
+        metadata = getattr(self, "plotted_metadata", {})
+        eligible = [key for key in visible_keys if not is_literature_curve(metadata.get(key, {}))]
+        if len(eligible) != len(visible_keys):
+            if not eligible:
+                QMessageBox.information(self, "Export CSV", "Literature reference spectra cannot be exported as CSV.")
+                return
+            QMessageBox.information(self, "Export CSV", "Literature reference curves were excluded from the CSV export.")
+            visible_keys = eligible
+
         # Legend mode (created in ui.py)
         try:
             legend_mode = str(self.legend_mode_combo.currentText()).strip()
@@ -158,7 +168,6 @@ class ExportMixin:
                 pass
             return None
 
-        metadata = getattr(self, "plotted_metadata", {})
         differences = {key for key in visible_keys if "difference" in metadata.get(key, {})}
 
         headers = []

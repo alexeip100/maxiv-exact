@@ -375,7 +375,9 @@ def test_raw_library_drop_and_select_y(viewer):
     compound.setExpanded(True)
     for i, identifier in enumerate(("000001", "000002")):
         entry = compound.child(i)
-        assert entry.text(0) == identifier
+        assert entry.data(0, Qt.ItemDataRole.UserRole)[1].endswith(f"/{identifier}")
+        assert entry.text(0).startswith("O K (1s) in CuO")
+        assert identifier in entry.toolTip(0)
         entry.setExpanded(True)
         assert entry.child(0).text(0) == "x"
         y_item = entry.child(1)
@@ -634,8 +636,8 @@ def test_raw_nested_library_drop_and_metadata(viewer, tmp_path):
 
 
 def test_experimental_reference_browser_and_csv(viewer, tmp_path, monkeypatch):
-    from PyQt6.QtCore import QTimer
-    from PyQt6.QtWidgets import QDialog, QMessageBox
+    from PyQt6.QtCore import QTimer, Qt
+    from PyQt6.QtWidgets import QDialog, QMessageBox, QTreeWidgetItemIterator
 
     from maxiv_exact.experimental_library import ExperimentalLibrary
     from maxiv_exact.reference_library import ReferenceLibrary
@@ -657,13 +659,29 @@ def test_experimental_reference_browser_and_csv(viewer, tmp_path, monkeypatch):
     def choose_rows(rows, delete=False):
         def execute(dialog):
             def interact():
+                iterator = QTreeWidgetItemIterator(dialog.experimental.tree)
+                records = {}
+                while item := iterator.value():
+                    record = item.data(0, Qt.ItemDataRole.UserRole)
+                    if record is not None:
+                        records[record.group_path.rsplit("/", 1)[-1]] = item
+                    iterator += 1
+                pane = dialog.experimental
+                assert pane.essential.text() == "Select a spectrum to view its metadata."
+                assert pane.full_button.isHidden()
                 for index in rows:
-                    dialog.list_widget.item(index).setSelected(True)
+                    records[f"{index + 1:06}"].setSelected(True)
+                if len(rows) == 1:
+                    assert not pane.full_button.isHidden()
+                    assert records[f"{rows[0] + 1:06}"].text(0) in pane.essential.text()
+                else:
+                    assert pane.essential.text() == f"{len(rows)} spectra selected"
+                    assert pane.full_button.isHidden()
                 if delete:
                     dialog.btn_delete.click()
                     dialog.reject()
                 else:
-                    dialog.button_box.button(dialog.button_box.StandardButton.Ok).click()
+                    dialog.load_button.click()
 
             QTimer.singleShot(0, interact)
             return QDialog.exec(dialog)
@@ -676,7 +694,9 @@ def test_experimental_reference_browser_and_csv(viewer, tmp_path, monkeypatch):
     entries = reader.entries()
     keys = list(viewer.plotted_lines)
     assert len(keys) == 2
-    for key, entry in zip(keys, (entries[0], entries[2]), strict=True):
+    by_path = {entry.group_path: entry for entry in entries}
+    for key in keys:
+        entry = by_path[viewer.plotted_metadata[key]["reference_group_path"]]
         x, y = reader.load(entry)
         np.testing.assert_array_equal(viewer.original_line_data[key][0], x)
         np.testing.assert_array_equal(viewer.original_line_data[key][1], y)
@@ -690,18 +710,20 @@ def test_experimental_reference_browser_and_csv(viewer, tmp_path, monkeypatch):
     duplicate_key = next(reversed(viewer.plotted_lines))
     assert duplicate_key not in keys
     viewer.on_curve_remove_requested(duplicate_key)
-    viewer.change_curve_visibility(keys[1], False)
+    key = next(k for k in keys if viewer.plotted_metadata[k]["reference_group_path"] == entries[0].group_path)
+    for other in keys:
+        viewer.change_curve_visibility(other, other == key)
     viewer.legend_mode_combo.setCurrentText("User-defined")
     output = tmp_path / "reference.csv"
     monkeypatch.setattr(viewer, "_csv_save_dialog", lambda *args: str(output))
     viewer.export_ascii_plotted()
     csv_data = np.loadtxt(output, delimiter=",", skiprows=1)
-    np.testing.assert_allclose(csv_data[:, 0], viewer.original_line_data[keys[0]][0])
+    np.testing.assert_allclose(csv_data[:, 0], viewer.original_line_data[key][0])
 
     # The included O and Cu references have separate edges. Use overlapping
     # native grids for a combined export through the same viewer.
     writer = ExperimentalLibrary(path)
-    grid = viewer.original_line_data[keys[0]][0][1:-1:2] + 0.01
+    grid = viewer.original_line_data[key][0][1:-1:2] + 0.01
     viewer._add_reference_curve_to_plotted(
         "measurement", grid, np.arange(grid.size), "Sample",
         {"is_reference": False, "source_file": "measurement.h5", "source_entry": "entry9"},
@@ -729,3 +751,164 @@ def test_experimental_reference_browser_and_csv(viewer, tmp_path, monkeypatch):
     viewer.load_reference_button.click()
     assert len(reader.entries()) == len(entries)
     assert sha256(seed.read_bytes()).digest() == checksum
+
+
+def test_literature_access_and_restrictions(viewer, tmp_path, monkeypatch):
+    from PyQt6.QtCore import QSettings, QTimer, Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QTreeWidgetItemIterator
+
+    from maxiv_exact.hdf5_worker import scan_file
+    from maxiv_exact.literature_library import read_literature_terms
+    from maxiv_exact.reference_library import ReferenceLibrary
+    from maxiv_exact.widgets import library_browser_dialog as browser
+    from maxiv_exact.widgets.literature_terms_dialog import LiteratureTermsDialog
+
+    path = tmp_path / "renamed-reference.h5"
+    disclaimer = "### Test conditions\n\n**Exploratory use only.**\n\n### Acceptance statement\n\nI accept."
+    with h5py.File(path, "w") as file:
+        file.attrs.update(library_version="2.0", database_role="curated", master_database_version="2.0")
+        file["documentation/disclaimer"] = disclaimer
+        for index, compound in enumerate(("CuO", "CuO", "NiO"), 1):
+            record = file.create_group(f"spectra/O/K/{compound}/{index:06}")
+            record["x"] = [531.0 + index / 10, 532.0, 533.0]
+            record["y"] = [index, 0.1, 0.5]
+            record.attrs.update(element="O", edge="K", compound=compound,
+                                label=f"Curated {index}", detector="TEY", x_units="eV",
+                                doi="10.0000/example", authors="Test author", year=2020)
+
+    app = QApplication.instance()
+    monkeypatch.setattr(app, "_accepted_literature_terms", set(), raising=False)
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(browser, "QSettings", lambda *args: settings)
+    messages = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: messages.append(args[2]))
+    decisions = iter((False, True, True))
+    prompts = []
+
+    def prompt(dialog):
+        def interact():
+            prompts.append(dialog.document.toPlainText())
+            assert not dialog.checkbox.isChecked()
+            assert not dialog.agree.isEnabled()
+            if next(decisions):
+                dialog.checkbox.click()
+                assert dialog.agree.isEnabled()
+                dialog.agree.click()
+            else:
+                dialog.reject()
+
+        QTimer.singleShot(0, interact)
+        return QDialog.exec(dialog)
+
+    monkeypatch.setattr(LiteratureTermsDialog, "exec", prompt)
+    assert scan_file(path) == {"abs_path": str(path), "literature_library": True}
+    assert viewer.load_hdf5_file(path) is False
+    assert viewer.tree.topLevelItemCount() == 0
+    assert not viewer.hdf5_files
+
+    invalid = tmp_path / "ordinary.h5"
+    with h5py.File(invalid, "w") as file:
+        file["ordinary"] = [1., 2.]
+    original = browser.ReferenceLibrary(Path(__file__).resolve().parents[1] / "src/maxiv_exact/library.h5")
+    dialog = browser.LibraryBrowserDialog(original, original.entries(), None, viewer)
+    assert dialog.tabs.currentIndex() == 0
+    dialog.tabs.setCurrentIndex(1)
+    assert "Locate" in dialog.literature.status.text()
+    assert not dialog._open_literature(invalid)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(path), "HDF5"))
+    dialog.locate.click()
+    assert settings.value(browser._SETTINGS_KEY) == str(path.resolve())
+    assert len(prompts) == 2
+
+    tree = dialog.literature.tree
+    tree.expandAll()
+    dialog.show()
+    iterator = QTreeWidgetItemIterator(tree)
+    items = []
+    while item := iterator.value():
+        if item.data(0, Qt.ItemDataRole.UserRole):
+            items.append(item)
+        else:
+            assert not item.flags() & Qt.ItemFlag.ItemIsSelectable
+        iterator += 1
+    assert [item.text(0) for item in items] == ["Curated 1", "Curated 2", "Curated 3"]
+    assert items[0].parent().text(0) == "CuO"
+    assert items[2].parent().text(0) == "K"
+    pane = dialog.literature
+    assert pane.essential.text() == "Select a spectrum to view its metadata."
+    assert pane.full_button.isHidden()
+    QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     tree.visualItemRect(items[0]).center())
+    assert "https://doi.org/10.0000/example" in pane.essential.text()
+    assert "Photon-energy range" in pane.essential.text()
+    assert not pane.full_button.isChecked()
+    pane.full_button.click()
+    assert "/spectra/O/K/CuO/000001" in pane.full.text()
+    for index, modifier in ((1, Qt.KeyboardModifier.ControlModifier), (2, Qt.KeyboardModifier.ShiftModifier)):
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, modifier,
+                         tree.visualItemRect(items[index]).center())
+        assert pane.essential.text() == f"{index + 1} spectra selected"
+        assert pane.full_button.isHidden() and pane.full.isHidden()
+    tree.clearSelection()
+    assert pane.essential.text() == "Select a spectrum to view its metadata."
+    assert pane.full_button.isHidden() and pane.full.isHidden()
+    items[2].setSelected(True)
+    assert "Curated 3" in pane.essential.text()
+    assert not pane.full_button.isHidden()
+    for item in items[:2]:
+        item.setSelected(True)
+    assert len(pane.selected()) == 3
+    dialog.load_button.click()
+    reader, selected, literature = dialog.get_selection()
+    viewer._plot_library_entries(reader, selected, literature=literature)
+    for key, entry in zip(viewer.plotted_lines, selected, strict=True):
+        assert viewer.custom_labels[key] == entry.label
+        np.testing.assert_array_equal(viewer.original_line_data[key], reader.load(entry))
+
+    root = drop_hdf5_in_raw_data(viewer, path)
+    assert len(prompts) == 2
+    group = root
+    for label in ("spectra", "O", "K", "CuO", "Curated 1"):
+        group.setExpanded(True)
+        group = next(group.child(i) for i in range(group.childCount()) if group.child(i).text(0) == label)
+    group.setExpanded(True)
+    _, group_path = group.data(0, Qt.ItemDataRole.UserRole)
+    assert group_path == "spectra/O/K/CuO/000001"
+    assert group_path in group.toolTip(0)
+    y_item = next(group.child(i) for i in range(group.childCount()) if group.child(i).text(0) == "y")
+    y_item.setCheckState(0, Qt.CheckState.Checked)
+    assert len(viewer.raw_ax.lines) == 1
+    assert not viewer.plot_data
+    viewer.pass_literature_hdf5_spectrum(str(path), group_path)
+    direct_key = next(reversed(viewer.plotted_lines))
+    assert viewer.plotted_metadata[direct_key]["reference_library_kind"] == "literature"
+    np.testing.assert_array_equal(viewer.original_line_data[direct_key], reader.load(reader.entry_at(group_path)))
+    viewer.custom_labels[direct_key] = "Renamed"
+    viewer.change_curve_style(direct_key, "--", 2)
+    viewer.waterfall_checkbox.setChecked(True)
+    viewer.waterfall_checkbox.setChecked(False)
+    viewer._warn_experimental_library = lambda: None
+    viewer.on_add_to_library_requested(direct_key)
+    assert "cannot be added again" in messages[-1]
+    viewer.legend_mode_combo.setCurrentText("User-defined")
+    output = tmp_path / "export.csv"
+    monkeypatch.setattr(viewer, "_csv_save_dialog", lambda *args: str(output))
+    viewer.export_ascii_plotted()
+    assert not output.exists()
+    assert "cannot be exported" in messages[-1]
+    viewer._plot_library_entries(original, original.entries()[:1], literature=False)
+    viewer.export_ascii_plotted()
+    assert "excluded" in messages[-1]
+    np.testing.assert_allclose(np.loadtxt(output, delimiter=",", skiprows=1).T,
+                               original.load(original.entries()[0]))
+    image = tmp_path / "overlay.png"
+    viewer.plotted_ax.figure.savefig(image)
+    assert image.stat().st_size > 0
+
+    # A new application session requires acceptance even with a remembered path.
+    app._accepted_literature_terms.clear()
+    reopened = browser.LibraryBrowserDialog(original, original.entries(), None, viewer)
+    reopened.tabs.setCurrentIndex(1)
+    assert len(prompts) == 3
+    assert reopened.terms.identity == read_literature_terms(path).identity

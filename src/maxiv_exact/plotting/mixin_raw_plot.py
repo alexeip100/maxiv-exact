@@ -597,6 +597,10 @@ class RawPlotMixin:
             return
 
         try:
+            literature = self._direct_literature_terms(abs_path)
+            if literature and not hasattr(self, "_literature_raw_data"):
+                self._literature_raw_data = {}
+            plot_data = self._literature_raw_data if literature else self.plot_data
             with self._open_h5_read(abs_path) as f:
                 if hdf5_path and hdf5_path in f:
                     ds_obj = f[hdf5_path]
@@ -636,7 +640,7 @@ class RawPlotMixin:
                                 )
                                 item.setCheckState(0, Qt.CheckState.Unchecked)
                                 return
-                            self.plot_data[combined_label] = y
+                            plot_data[combined_label] = y
                             self.raw_visibility[combined_label] = True
                             # Track source so bulk toggles don't accidentally remove
                             # manually selected curves.
@@ -650,7 +654,7 @@ class RawPlotMixin:
                             except Exception:
                                 should_delete = True
                             if should_delete:
-                                self.plot_data.pop(combined_label, None)
+                                plot_data.pop(combined_label, None)
                                 self.raw_visibility.pop(combined_label, None)
                             else:
                                 # Still requested by another selection mechanism.
@@ -684,6 +688,7 @@ class RawPlotMixin:
             return
 
         try:
+            self._direct_literature_terms(abs_path)
             # Selecting the file root ("") or any group should just expand it.
             if hdf5_path in (None, ""):
                 try:
@@ -752,7 +757,8 @@ class RawPlotMixin:
         ax.clear()
         axis_labels = []
         pair_names = {}
-        for combined_label, y_data in list(getattr(self, "plot_data", {}).items()):
+        curves = {**getattr(self, "plot_data", {}), **getattr(self, "_literature_raw_data", {})}
+        for combined_label, y_data in curves.items():
             try:
                 parts = str(combined_label).split("##", 1)
                 if len(parts) != 2:
@@ -779,12 +785,14 @@ class RawPlotMixin:
                 axis_label = "Photon energy (eV)" if is_measurement_path(hdf5_path) else "Data index"
                 if paired_candidate:
                     try:
+                        self._direct_literature_terms(abs_path)
                         with self._open_h5_read(abs_path) as file:
                             pair = paired_raw_axis(file, hdf5_path, y_arr.size)
                         if pair is not None:
                             x_data, axis_label, pair_names[combined_label] = pair
-                    except (OSError, KeyError, RuntimeError):
-                        pass
+                    except (OSError, KeyError, RuntimeError, ValueError):
+                        if combined_label in getattr(self, "_literature_raw_data", {}):
+                            continue
                 if not visible:
                     continue
                 x_arr = np.asarray(x_data)

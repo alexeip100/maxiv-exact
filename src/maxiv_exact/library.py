@@ -9,6 +9,7 @@ from PyQt6.QtCore import QStandardPaths
 from PyQt6.QtWidgets import QDialog, QMessageBox
 
 from .experimental_library import ExperimentalLibrary, initialize_personal_library
+from .literature_library import is_literature_curve
 from .reference_library import ReferenceLibrary, spectrum_title, text
 from .widgets.library_browser_dialog import LibraryBrowserDialog
 from .widgets.library_dialog import AddToLibraryDialog
@@ -41,7 +42,7 @@ class LibraryMixin:
             return
 
         auto_metadata = getattr(self, "plotted_metadata", {}).get(storage_key) or {}
-        if auto_metadata.get("is_reference"):
+        if auto_metadata.get("is_reference") or is_literature_curve(auto_metadata):
             QMessageBox.information(
                 self, "Library", "This curve is already a reference from the library and cannot be added again.",
             )
@@ -111,22 +112,34 @@ class LibraryMixin:
             path = self._ensure_library_file()
             library = ReferenceLibrary(path)
             entries = library.entries()
-        except (OSError, ValueError, KeyError) as exc:
-            QMessageBox.critical(self, "Library error", f"Could not read the reference library:\n{exc}")
-            return
-        if not entries:
-            QMessageBox.information(self, "Library", "The reference library is empty.")
-            return
+            delete_reference = ExperimentalLibrary(path).delete
+            error = ""
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            library, entries, delete_reference = None, [], None
+            error = f"Could not read the experimental reference library:\n{exc}"
 
-        writer = ExperimentalLibrary(path)
-        dialog = LibraryBrowserDialog(entries, delete_reference=writer.delete, parent=self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
+        dialog = LibraryBrowserDialog(library, entries, delete_reference, self, experimental_error=error)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            selected_library, selected, literature = dialog.get_selection()
+            self._plot_library_entries(selected_library, selected, literature=literature)
 
-        for entry in dialog.get_selected_entries():
+    def pass_literature_hdf5_spectrum(self, path, group_path):
+        try:
+            terms = self._direct_literature_terms(path)
+            if terms is None:
+                return
+            library = ReferenceLibrary(terms.path)
+            entry = library.entry_at(group_path)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            QMessageBox.warning(self, "Library error", f"Could not read the reference spectrum:\n{exc}")
+            return
+        self._plot_library_entries(library, [entry], literature=True)
+
+    def _plot_library_entries(self, library, entries, *, literature):
+        for entry in entries:
             try:
                 x, y = library.load(entry)
-            except (OSError, ValueError, KeyError) as exc:
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
                 QMessageBox.warning(self, "Library error", f"Could not load {entry.label}:\n{exc}")
                 continue
 
@@ -134,6 +147,7 @@ class LibraryMixin:
             metadata = {
                 **attributes,
                 "reference_provenance": dict(attributes),
+                "reference_library_kind": "literature" if literature else "experimental",
                 "reference_library_path": str(entry.library_path),
                 "reference_group_path": entry.group_path,
                 "source_file": str(entry.library_path),

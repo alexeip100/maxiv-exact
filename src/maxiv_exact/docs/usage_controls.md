@@ -405,8 +405,7 @@ Dropdown: `None / Coarse / Fine / Finest`
 
 #### Load reference
 Button: **Load reference**
-Opens the reference library dialog where you can load references into the plot.
-The same dialog contains **Delete reference** (removes from the library).
+Opens the hierarchical reference browser on the **Experimental** tab. Select spectra and choose **Load selected**. **Delete reference** is available for an experimental entry. On the **Literature** tab, **Locate library…** selects the external HDF5 file and **Disclaimer** reopens the conditions of use.
 
 #### Export/Import
 Button opens a menu:
@@ -418,7 +417,7 @@ Export naming depends on Legend mode:
 - **User-defined** → headers are custom names; placeholder `<select curve name>` is not allowed
 - **None** → export is blocked
 
-If visible curves use different energy grids, **Align to a common energy grid** asks before writing one energy column. EXACT uses the first curve in the Plotted Data list as the grid and linearly interpolates the other curves within the shared energy range. If fewer than two usable points remain, export the curves individually by making one at a time visible.
+CSV export excludes literature reference curves. If eligible curves use different energy grids, **Align to a common energy grid** asks before writing one energy column. EXACT uses the first eligible curve in the Plotted Data list as the grid and linearly interpolates the other curves within the shared energy range. If fewer than two usable points remain, export the curves individually by making one at a time visible.
 
 **See also (How to):** *Export plotted curves to CSV (Export/Import → Export CSV)*
 
@@ -431,8 +430,8 @@ This opens the **decomposition window** and (optionally) sends curves from Plott
 Use these tools when you have a series of comparable spectra and want to examine dominant variations, estimate the number of significant components, or model the series using non-negative or constrained components. Detailed guidance on PCA, NMF, MCR-ALS, anchors, constraints, diagnostics, and interpretation is available from **Help inside the decomposition window**.
 
 ##### What happens when you click PCA
-- If eligible curves are available in Plotted Data, they are transferred to the decomposition window.
-- If no visible curves are selected/eligible, the window can still open (useful if you plan to load data from within that window).
+- Eligible visible curves are transferred to the decomposition window. Literature reference curves are excluded.
+- If no curves are visible, you can still open the decomposition window and load its own data.
 
 ##### Requirements enforced by the app (transfer from Plotted Data)
 The transfer is blocked unless:
