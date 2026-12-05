@@ -764,7 +764,7 @@ def test_experimental_reference_browser_and_csv(viewer, tmp_path, monkeypatch):
 def test_literature_access_and_restrictions(viewer, tmp_path, monkeypatch):
     from PyQt6.QtCore import QSettings, QTimer, Qt
     from PyQt6.QtTest import QTest
-    from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QMessageBox, QTreeWidgetItemIterator
+    from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QMessageBox, QPushButton, QTreeWidgetItemIterator
 
     from maxiv_exact.hdf5_worker import scan_file
     from maxiv_exact.literature_library import read_literature_terms
@@ -772,6 +772,9 @@ def test_literature_access_and_restrictions(viewer, tmp_path, monkeypatch):
     from maxiv_exact.widgets import library_browser_dialog as browser
     from maxiv_exact.widgets.literature_terms_dialog import LiteratureTermsDialog
 
+    monkeypatch.delenv("EXACT_LITERATURE_LIBRARY", raising=False)
+    monkeypatch.setattr(browser, "literature_library_candidates",
+                        lambda path: [Path(path)] if path else [])
     path = tmp_path / "renamed-reference.h5"
     disclaimer = "### Test conditions\n\n**Exploratory use only.**\n\n### Acceptance statement\n\nI accept."
     with h5py.File(path, "w") as file:
@@ -825,10 +828,26 @@ def test_literature_access_and_restrictions(viewer, tmp_path, monkeypatch):
     dialog = browser.LibraryBrowserDialog(original, original.entries(), None, viewer)
     assert dialog.tabs.currentIndex() == 0
     dialog.tabs.setCurrentIndex(1)
-    assert "Locate" in dialog.literature.status.text()
+    dialog.show()
+    empty = dialog._literature_empty
+    locate = empty.findChild(QPushButton)
+    assert locate.isVisible()
+    assert not dialog.literature.status.isVisible()
+    assert not dialog.literature.splitter.isVisible()
+    for width, height in ((640, 410), (1030, 620)):
+        dialog.resize(width, height)
+        QApplication.processEvents()
+        labels = empty.findChildren(QLabel)
+        block = labels[0].geometry().united(locate.geometry())
+        center = empty.mapTo(dialog.literature, block.center())
+        assert (center - dialog.literature.rect().center()).manhattanLength() <= 2
     assert not dialog._open_literature(invalid)
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(path), "HDF5"))
-    dialog.locate.click()
+    locate.click()
+    assert not empty.isVisible()
+    assert dialog.locate.isVisible()
+    assert dialog.literature.splitter.isVisible()
+    assert dialog.literature.splitter.count() == 3
     assert settings.value(browser._SETTINGS_KEY) == str(path.resolve())
     assert len(prompts) == 2
 
@@ -952,3 +971,642 @@ def test_literature_access_and_restrictions(viewer, tmp_path, monkeypatch):
     reopened.tabs.setCurrentIndex(1)
     assert len(prompts) == 3
     assert reopened.terms.identity == read_literature_terms(path).identity
+
+
+def test_literature_discovery_order_and_fallback(viewer, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from PyQt6.QtCore import QSettings
+
+    from maxiv_exact import literature_library
+    from maxiv_exact.widgets import library_browser_dialog as browser
+
+    settings = QSettings(str(tmp_path / "discovery.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(browser, "QSettings", lambda *args: settings)
+    configured = tmp_path / "manual.h5"
+    network = tmp_path / "central.hdf5"
+    root = tmp_path / "ProgramData"
+    shared = root / "MAXIV-EXACT" / "literature_library.h5"
+    shared.parent.mkdir(parents=True)
+    monkeypatch.setenv("EXACT_LITERATURE_LIBRARY", str(network))
+    monkeypatch.setenv("ProgramData", str(root))
+    monkeypatch.setattr(literature_library, "sys", SimpleNamespace(platform="win32"))
+    settings.setValue(browser._SETTINGS_KEY, str(configured))
+
+    for path in (configured, network, shared):
+        with h5py.File(path, "w") as file:
+            file.attrs.update(library_version="2.0", database_role="curated", master_database_version="2.0")
+            file["documentation/disclaimer"] = "Purpose\n\n### Acceptance statement\n\nI accept."
+            group = file.create_group("spectra/Cu/K/Cu/000001")
+            group["x"] = [9000., 9010.]
+            group["y"] = [0., 1.]
+            group.attrs["label"] = path.stem
+
+    prompted = []
+    accept = True
+
+    def decide(_parent, terms):
+        prompted.append(terms.path)
+        return accept
+
+    monkeypatch.setattr(browser, "accept_literature_terms", decide)
+
+    def open_tab():
+        dialog = browser.LibraryBrowserDialog(None, [], None, viewer)
+        dialog.tabs.setCurrentIndex(1)
+        return dialog
+
+    assert open_tab().terms.path == configured.resolve()
+    accept = False
+    declined = open_tab()
+    assert declined.tabs.currentIndex() == 0 and declined.terms is None
+    assert prompted == [configured.resolve(), configured.resolve()]
+    accept = True
+
+    # Valid terms with an incompatible record should fall through before consent.
+    with h5py.File(configured, "r+") as file:
+        del file["spectra/Cu/K/Cu/000001/y"]
+    assert open_tab().terms.path == network.resolve()
+    assert settings.value(browser._SETTINGS_KEY) == str(configured)
+    assert prompted[-1] == network.resolve()
+
+    read_terms = browser.read_literature_terms
+
+    def with_permission_error(path):
+        if path == network:
+            raise PermissionError("Unreadable test share")
+        return read_terms(path)
+
+    monkeypatch.setattr(browser, "read_literature_terms", with_permission_error)
+    assert open_tab().terms.path == shared.resolve()
+
+    monkeypatch.delenv("EXACT_LITERATURE_LIBRARY")
+    settings.setValue(browser._SETTINGS_KEY, str(tmp_path / "missing.h5"))
+    assert open_tab().terms.path == shared.resolve()
+    monkeypatch.setattr(literature_library, "sys", SimpleNamespace(platform="linux"))
+    unavailable = open_tab()
+    assert unavailable.terms is None
+    assert not unavailable._literature_empty.isHidden()
+    assert unavailable.locate.isHidden()
+
+
+def test_experimental_tab_rejects_literature_at_personal_path(viewer, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QDialog
+    from maxiv_exact.widgets.library_browser_dialog import LibraryBrowserDialog
+
+    path = tmp_path / "library.h5"
+    with h5py.File(path, "w") as file:
+        file.attrs.update(library_version="2.0", database_role="curated", master_database_version="2.0")
+        group = file.create_group("spectra/Cu/K/Cu/000001")
+        group["x"] = [9000., 9010.]
+        group["y"] = [0., 1.]
+    snapshot = path.read_bytes()
+    monkeypatch.setattr(viewer, "_get_library_path", lambda: path)
+    monkeypatch.setattr(viewer, "_warn_experimental_library", lambda: None)
+
+    seen = []
+
+    def inspect(dialog):
+        assert dialog.experimental.tree.topLevelItemCount() == 0
+        assert dialog.experimental.library is None
+        assert not dialog.load_button.isEnabled() and not dialog.btn_delete.isEnabled()
+        seen.append(dialog.experimental.status.text())
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(LibraryBrowserDialog, "exec", inspect)
+    viewer.load_reference_button.click()
+    assert len(seen) == 1 and "Open literature libraries from the Literature tab" in seen[0]
+    assert not viewer.plotted_lines and path.read_bytes() == snapshot
+
+
+def test_pca_checks_original_grid_and_excludes_literature(viewer, monkeypatch):
+    from unittest.mock import Mock
+    from PyQt6.QtWidgets import QMessageBox
+
+    x = np.array([529., 530., 531.])
+    y = np.array([1., 5., 3.])
+    meta = {"is_reference": False, "post_normalization": "Area"}
+    viewer._add_reference_curve_to_plotted("first", x, y, "First", meta)
+    viewer._add_reference_curve_to_plotted("equal", x, y + 1, "Equal", meta)
+    viewer._add_reference_curve_to_plotted("different", x + 1, y + 2, "Different", meta)
+    viewer._add_reference_curve_to_plotted(
+        "literature", x + 2, y + 3, "Literature",
+        {**meta, "reference_library_kind": "literature"},
+    )
+    viewer.change_curve_visibility("different", False)
+    decomp = Mock()
+    monkeypatch.setattr(viewer, "_decomp_window", decomp, raising=False)
+    info, warnings = [], []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: info.append(args[2]))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: pytest.fail(args[2]))
+
+    controller = viewer.curve_manipulation
+    assert controller._apply({viewer.plotted_lines["equal"]: (2., 1., 1.)})
+    viewer.send_plotted_to_pca()
+    decomp.set_dataset.assert_called_once()
+    energy, intensities, labels = decomp.set_dataset.call_args.args
+    np.testing.assert_array_equal(energy, x)
+    np.testing.assert_array_equal(intensities, [y, y + 1])
+    assert labels == ["First", "Equal"]
+    assert len(info) == 1 and "excluded" in info[0] and not warnings
+
+    viewer.change_curve_visibility("equal", False)
+    viewer.change_curve_visibility("different", True)
+    assert controller._apply({viewer.plotted_lines["different"]: (1., 0., -1.)})
+    np.testing.assert_array_equal(viewer.plotted_lines["different"].get_xdata(), x)
+    viewer.send_plotted_to_pca()
+    decomp.set_dataset.assert_called_once()
+    assert len(warnings) == 1 and "different original photon-energy grids" in warnings[0]
+
+
+def test_curve_manipulation_math_preserves_native_values():
+    from maxiv_exact.plotting.curve_display import baseline_anchor, displayed_intensity
+
+    original = np.array([np.nan, -2., 2., 9., np.inf])
+    baseline = baseline_anchor(original)
+    assert baseline == np.percentile([-2., 2., 9.], 5)
+    result = displayed_intensity(original, baseline, (2., -3.), 7.)
+    np.testing.assert_array_equal(result[1:4], 2 * (original[1:4] - baseline) + baseline - 3 + 7)
+    assert np.isnan(result[[0, 4]]).all()
+    np.testing.assert_array_equal(original, [np.nan, -2., 2., 9., np.inf])
+    assert displayed_intensity(original, baseline, (float("inf"), 0.)) is None
+    assert displayed_intensity(original, baseline, (1e308, 0.)) is None
+    np.testing.assert_array_equal(displayed_intensity(np.ones(3), 1., (4., 1.)), [2., 2., 2.])
+    np.testing.assert_array_equal(
+        displayed_intensity(np.array([1., 2.], dtype=np.float32), 1., (1e40, 0.)), [1., 1e40]
+    )
+
+
+def test_plotted_curve_manipulation_workflow(viewer, tmp_path, monkeypatch):
+    from matplotlib.backend_bases import MouseButton, MouseEvent
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QMessageBox
+
+    controller = viewer.curve_manipulation
+    canvas = viewer.canvas_plotted
+    ax = viewer.plotted_ax
+    x = np.array([1., 2., 3.])
+    measured = np.array([20., 40., 44.])
+    reference = np.array([0.02, 0.04, 0.05])
+    viewer._add_reference_curve_to_plotted("measured", x, measured, "Measured", {"is_reference": False})
+    viewer._add_reference_curve_to_plotted("reference", x, reference, "Reference")
+    first = viewer.plotted_lines["measured"]
+    second = viewer.plotted_lines["reference"]
+    original_meta = {key: dict(value) for key, value in viewer.plotted_metadata.items()}
+    viewer.show()
+    viewer.legend_mode_combo.setCurrentText("None")
+    ax.set_xlim(0, 4)
+    ax.set_ylim(-50, 100)
+    canvas.draw()
+    limits = ax.get_xlim(), ax.get_ylim()
+
+    def mouse(name, position, button=None):
+        event = MouseEvent(name, canvas, *position, button=button)
+        canvas.callbacks.process(name, event)
+        return event
+
+    def drag(button, y, pixels):
+        pos = ax.transData.transform((2, y))
+        start = mouse("button_press_event", pos, button)
+        end = (pos[0], pos[1] + pixels * canvas.device_pixel_ratio)
+        mouse("motion_notify_event", end, button)
+        assert controller.drag is not None
+        release = mouse("button_release_event", end, button)
+        return start, release
+
+    viewer.toolbar_plotted.pan()
+    assert viewer.toolbar_plotted.mode.name == "PAN"
+    controller.actions["vertical"].trigger()
+    assert controller.enabled and viewer.toolbar_plotted.mode.name == "NONE"
+    assert not controller.dialog.apply.isEnabled()
+    linewidth = first.get_linewidth()
+    mouse("motion_notify_event", ax.transData.transform((2, 40)))
+    assert list(controller._highlighted_curves()) == [(first, 1.0)]
+    assert first.get_linewidth() == linewidth
+    mouse("motion_notify_event", ax.transData.transform((2, -40)))
+    assert not list(controller._highlighted_curves())
+    start, end = drag(MouseButton.LEFT, 40., 25)
+    inverse = ax.transData.inverted()
+    delta = inverse.transform((end.x, end.y))[1] - inverse.transform((start.x, start.y))[1]
+    np.testing.assert_allclose(first.get_ydata(), measured + delta)
+    assert controller.active is first and controller.dialog.curve_name.text() == "Measured"
+    mouse("motion_notify_event", ax.transData.transform((2, 0.04)))
+    assert list(controller._highlighted_curves()) == [(second, 1.0), (first, 2.0)]
+    controller._leave(None)
+    assert list(controller._highlighted_curves()) == [(first, 2.0)]
+    from io import BytesIO
+    from matplotlib.image import imread
+
+    canvas.draw()
+    on_screen = np.asarray(canvas.buffer_rgba()).copy()
+    highlighted_export = BytesIO()
+    canvas.figure.savefig(highlighted_export, format="png")
+    controller.deactivate()
+    canvas.draw()
+    assert not np.array_equal(on_screen, np.asarray(canvas.buffer_rgba()))
+    plain_export = BytesIO()
+    canvas.figure.savefig(plain_export, format="png")
+    highlighted_export.seek(0)
+    plain_export.seek(0)
+    np.testing.assert_array_equal(imread(highlighted_export), imread(plain_export))
+    controller.actions["vertical"].trigger()
+    drag(MouseButton.RIGHT, 40. + delta, 100)
+    baseline = np.percentile(measured, 5)
+    np.testing.assert_allclose(first.get_ydata(), 2 * (measured - baseline) + baseline + delta)
+    assert np.isclose(float(controller.dialog.scale.text()), 2.)
+    drag(MouseButton.RIGHT, 2 * (40. - baseline) + baseline + delta, -100)
+    np.testing.assert_allclose(first.get_ydata(), measured + delta)
+    assert (ax.get_xlim(), ax.get_ylim()) == limits
+
+    empty = ax.transData.transform((2, -40))
+    mouse("button_press_event", empty, MouseButton.LEFT)
+    mouse("button_release_event", empty, MouseButton.LEFT)
+    assert controller.active is None and not controller.dialog.apply.isEnabled()
+
+    pos = ax.transData.transform((2, 0.04))
+    mouse("button_press_event", pos, MouseButton.LEFT)
+    mouse("button_release_event", pos, MouseButton.LEFT)
+    assert controller.active is second
+    controller.dialog.scale.setText("2.5e2")
+    controller.dialog.displacement.setText("-2e0")
+    controller.dialog.apply.click()
+    assert controller.adjustment(second) == (250., -2., 0.)
+    controller.dialog.scale.setText("inf")
+    controller.dialog.apply.click()
+    assert not controller.dialog.error.isHidden()
+    assert controller.adjustment(second) == (250., -2., 0.)
+    controller.dialog.scale.setFocus()
+    controller.dialog.scale.selectAll()
+    QTest.keyClicks(controller.dialog.scale, "3")
+    QTest.keyClick(controller.dialog.scale, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert controller.dialog.scale.text() == "inf"
+    assert controller.adjustment(second) == (250., -2., 0.)
+    controller.dialog.undo.click()
+    assert controller.adjustment(second) == (1., 0., 0.)
+    controller.undo()
+    assert np.isclose(controller.adjustment(first)[0], 2.)
+    assert (ax.get_xlim(), ax.get_ylim()) == limits
+
+    controller.dialog.close()
+    assert not controller.enabled
+    controller.actions["vertical"].trigger()
+    assert controller.enabled and controller.dialog.undo.isEnabled()
+    viewer.toolbar_plotted.zoom()
+    assert not controller.enabled and viewer.toolbar_plotted.mode.name == "ZOOM"
+    controller.actions["vertical"].trigger()
+    assert controller.enabled and viewer.toolbar_plotted.mode.name == "NONE"
+
+    viewer.waterfall_checkbox.setChecked(True)
+    viewer.waterfall_spin.setValue(0.25)
+    waterfall = (measured.max() - reference.min()) * 0.25
+    np.testing.assert_allclose(first.get_ydata(), 2 * (measured - baseline) + baseline + delta + waterfall)
+    watcher_limits = ax.get_xlim(), ax.get_ylim()
+    controller.reset_all()
+    np.testing.assert_allclose(first.get_ydata(), measured + waterfall)
+    assert viewer.waterfall_checkbox.isChecked() and viewer.waterfall_spin.value() == 0.25
+    assert (ax.get_xlim(), ax.get_ylim()) == watcher_limits
+    controller.undo()
+    controller.active = first
+    controller.reset_curve()
+    np.testing.assert_allclose(first.get_ydata(), measured + waterfall)
+    controller.undo()
+    viewer.waterfall_checkbox.setChecked(False)
+    np.testing.assert_allclose(first.get_ydata(), 2 * (measured - baseline) + baseline + delta)
+    viewer.waterfall_checkbox.setChecked(True)
+
+    viewer._add_reference_curve_to_plotted("literature", x, reference, "Literature",
+                                            {"reference_library_kind": "literature"})
+    viewer.legend_mode_combo.setCurrentText("User-defined")
+    displayed = [line.get_ydata().copy() for line in (first, second)]
+    messages = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: messages.append(args[2]))
+    for as_plotted in (True, False):
+        output = tmp_path / ("plotted.csv" if as_plotted else "original.csv")
+        monkeypatch.setattr(viewer, "_csv_save_dialog", lambda *args: str(output))
+        viewer.export_ascii_plotted(as_plotted=as_plotted)
+        assert output.read_text().splitlines()[0] == "X,Measured,Reference"
+        expected = displayed if as_plotted else (measured, reference)
+        np.testing.assert_array_equal(np.loadtxt(output, delimiter=",", skiprows=1).T, [x, *expected])
+    assert len(messages) == 2 and all("excluded" in msg for msg in messages)
+    for line, values in zip((first, second), displayed, strict=True):
+        np.testing.assert_array_equal(line.get_ydata(), values)
+    np.testing.assert_array_equal(viewer.original_line_data["measured"][1], measured)
+    np.testing.assert_array_equal(viewer.original_line_data["reference"][1], reference)
+    assert all(viewer.plotted_metadata[key] == value for key, value in original_meta.items())
+
+    ax.set_ylim(-1, 1)
+    viewer.toolbar_plotted.home()
+    assert ax.get_ylim()[1] > max(first.get_ydata())
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Ok)
+    viewer.on_curve_remove_requested("measured")
+    viewer._add_reference_curve_to_plotted("measured", x, measured, "New measured")
+    assert controller.adjustment(viewer.plotted_lines["measured"]) == (1., 0., 0.)
+    controller.undo()
+    assert controller.adjustment(viewer.plotted_lines["measured"]) == (1., 0., 0.)
+    viewer.clear_plotted_data()
+    assert controller.active is None and not controller.dialog.undo.isEnabled()
+
+
+@pytest.mark.parametrize("waterfall", [False, True])
+def test_loading_references_fits_existing_plotted_view(viewer, waterfall):
+    from maxiv_exact.reference_library import ReferenceLibrary
+
+    seed = Path(__file__).resolve().parents[1] / "src/maxiv_exact/library.h5"
+    library = ReferenceLibrary(seed)
+    viewer._add_reference_curve_to_plotted(
+        "measured", [521., 522., 523.], [100., 105., 101.], "Measured", {"is_reference": False},
+    )
+    measured = viewer.plotted_lines["measured"]
+    viewer.curve_manipulation._apply({measured: (2., 3., 0.)})
+    if waterfall:
+        viewer.waterfall_checkbox.setChecked(True)
+        viewer.waterfall_spin.setValue(0.25)
+    viewer.plotted_ax.set_xlim(521., 523.)
+    viewer.plotted_ax.set_ylim(100., 115.)
+    selected = library.entries()[::2]
+    viewer._plot_library_entries(library, selected, literature=False)
+
+    assert len(viewer.plotted_lines) == len(selected) + 1
+    assert viewer.curve_manipulation.adjustment(measured) == (2., 3., 0.)
+    xlim, ylim = viewer.plotted_ax.get_xlim(), viewer.plotted_ax.get_ylim()
+    for entry, line in zip(selected, list(viewer.plotted_lines.values())[1:], strict=True):
+        x, y = library.load(entry)
+        np.testing.assert_array_equal(line.get_xdata(), x)
+        assert xlim[0] < x.min() <= x.max() < xlim[1]
+        assert ylim[0] < line.get_ydata().min() <= line.get_ydata().max() < ylim[1]
+        if not waterfall:
+            np.testing.assert_array_equal(line.get_ydata(), y)
+    viewer.plotted_ax.set_xlim(521., 523.)
+    viewer.toolbar_plotted.home()
+    assert viewer.plotted_ax.get_xlim() == xlim
+
+
+def test_horizontal_curve_manipulation_and_original_csv_grid(viewer, tmp_path, monkeypatch):
+    from matplotlib.backend_bases import MouseButton, MouseEvent
+    from PyQt6.QtWidgets import QFileDialog, QInputDialog, QLabel, QMessageBox
+    from matplotlib import rc_context
+
+    controller = viewer.curve_manipulation
+    energy = np.array([529., 530., 531.])
+    signal = np.array([1., 5., 3.])
+    viewer._add_reference_curve_to_plotted("reference", energy, signal, "Reference")
+    viewer._add_reference_curve_to_plotted("sample", energy, [11., 15., 13.], "Sample", {"is_reference": False})
+    viewer._add_reference_curve_to_plotted("literature", energy, signal, "Literature",
+                                            {"reference_library_kind": "literature"})
+    viewer.change_curve_visibility("literature", False)
+    first = viewer.plotted_lines["reference"]
+    ax, canvas = viewer.plotted_ax, viewer.canvas_plotted
+    def legend_labels():
+        return [text.get_text() for text in ax.get_legend().get_texts()]
+
+    legend = ax.get_legend()
+    legend.set_loc((0.2, 0.6))
+    legend.get_texts()[0].set_fontstyle("italic")
+    ax.set_xlim(528, 532)
+    ax.set_ylim(0, 20)
+    canvas.draw()
+    limits = ax.get_xlim(), ax.get_ylim()
+
+    def mouse(name, position, button):
+        event = MouseEvent(name, canvas, *position, button=button)
+        canvas.callbacks.process(name, event)
+        return event
+
+    def click(position, button):
+        mouse("button_press_event", position, button)
+        mouse("button_release_event", position, button)
+
+    controller.actions["vertical"].trigger()
+    point = ax.transData.transform((530, 5))
+    click(point, MouseButton.LEFT)
+    controller.dialog.scale.setText("2")
+    controller.dialog.displacement.setText("1")
+    controller.dialog.apply.click()
+    transformed = first.get_ydata().copy()
+    point = ax.transData.transform((530, transformed[1]))
+    controller.actions["horizontal"].trigger()
+    assert controller.active is first and controller.dialog.isVisible()
+    assert not controller.actions["vertical"].isChecked()
+    assert controller.dialog.instructions.text().startswith("Horizontal mode")
+    click(point, MouseButton.RIGHT)
+    assert controller.adjustment(first) == (2., 1., 0.)
+
+    start = mouse("button_press_event", point, MouseButton.LEFT)
+    offset = np.array([40, 35])
+    motion = mouse("motion_notify_event", point + offset, MouseButton.LEFT)
+    expected_shift = ax.transData.inverted().transform((motion.x, motion.y))[0] - (
+        ax.transData.inverted().transform((start.x, start.y))[0]
+    )
+    assert np.isclose(float(controller.dialog.energy_shift.text()), expected_shift)
+    assert legend_labels() == [f"Reference (E-shift: {expected_shift:+.2f} eV)", "Sample"]
+    assert ax.get_legend() is legend
+    assert legend._loc == (0.2, 0.6) and legend.get_texts()[0].get_fontstyle() == "italic"
+    mouse("button_release_event", point + offset, MouseButton.LEFT)
+    np.testing.assert_array_equal(first.get_ydata(), transformed)
+    np.testing.assert_allclose(first.get_xdata(), energy + expected_shift)
+    assert (ax.get_xlim(), ax.get_ylim()) == limits
+    assert not ax.texts
+
+    controller.dialog.energy_shift.setText("1.2e1")
+    controller.dialog.apply.click()
+    assert controller.adjustment(first) == (2., 1., 12.)
+    np.testing.assert_array_equal(first.get_xdata(), energy + 12)
+    controller.dialog.close()
+    assert not controller.enabled
+    assert legend_labels() == ["Reference (E-shift: +12.00 eV)", "Sample"]
+    viewer.toggle_plotted_legend(False)
+    assert not ax.get_legend().get_visible()
+    viewer.toggle_plotted_legend(True)
+    viewer.change_curve_visibility("reference", False)
+    assert legend_labels() == ["Sample"]
+    viewer.change_curve_visibility("reference", True)
+    viewer.change_curve_visibility("literature", True)
+    assert legend_labels() == ["Reference (E-shift: +12.00 eV)", "Sample", "Literature"]
+    viewer.waterfall_checkbox.setChecked(True)
+    viewer.waterfall_spin.setValue(0.25)
+    np.testing.assert_array_equal(first.get_xdata(), energy + 12)
+    viewer.plotted_ax.set_xlim(528., 532.)
+    viewer.toolbar_plotted.home()
+    assert viewer.plotted_ax.get_xlim()[1] > 543.
+
+    viewer.legend_mode_combo.setCurrentText("User-defined")
+    messages = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: messages.append(args[2]))
+    for as_plotted in (True, False):
+        output = tmp_path / f"export-{as_plotted}.csv"
+
+        def save_dialog(dialog):
+            note = next(label for label in dialog.findChildren(QLabel)
+                        if label.text() == "Visual energy shifts are not included in CSV export.")
+            assert note.font().bold()
+            dialog.selectFile(str(output))
+            return QFileDialog.DialogCode.Accepted
+
+        monkeypatch.setattr(QFileDialog, "exec", save_dialog)
+        viewer.export_ascii_plotted(as_plotted=as_plotted)
+        assert output.read_text().splitlines()[0] == "X,Reference,Sample"
+        table = np.loadtxt(output, delimiter=",", skiprows=1)
+        np.testing.assert_array_equal(table[:, 0], energy)
+        np.testing.assert_array_equal(table[:, 1], first.get_ydata() if as_plotted else signal)
+    assert len(messages) == 2 and all("excluded" in message for message in messages)
+
+    controller.actions["horizontal"].trigger()
+    viewer.toolbar_plotted.pan()
+    assert not controller.enabled and not controller.actions["horizontal"].isChecked()
+    controller.actions["vertical"].trigger()
+    assert viewer.toolbar_plotted.mode.name == "NONE"
+    controller.reset_curve()
+    np.testing.assert_array_equal(first.get_xdata(), energy)
+    assert legend_labels()[0] == "Reference"
+    controller.undo()
+    assert controller.adjustment(first) == (2., 1., 12.)
+    controller.undo()
+    assert np.isclose(controller.adjustment(first)[2], expected_shift)
+    controller.undo()
+    assert controller.adjustment(first) == (2., 1., 0.)
+    controller.dialog.energy_shift.setText("-2.5e-1")
+    controller.dialog.apply.click()
+    controller.reset_all()
+    assert controller.adjustment(first) == (1., 0., 0.)
+    assert legend_labels()[0] == "Reference"
+    assert viewer.waterfall_checkbox.isChecked() and viewer.waterfall_spin.value() == 0.25
+    controller.undo()
+    assert controller.adjustment(first) == (2., 1., -0.25)
+    assert legend_labels()[0] == "Reference (E-shift: -0.25 eV)"
+
+    sample = viewer.plotted_lines["sample"]
+    assert controller._apply({sample: (1., 0., -0.001)})
+    assert legend_labels()[1] == "Sample"
+    assert controller._apply({sample: (1., 0., 0.45)})
+    assert legend_labels()[:2] == ["Reference (E-shift: -0.25 eV)", "Sample (E-shift: +0.45 eV)"]
+    assert first.get_label() == viewer.custom_labels["reference"] == "Reference"
+    assert sample.get_label() == viewer.custom_labels["sample"] == "Sample"
+
+    def rename(*args, text):
+        assert text == "Sample"
+        return "Reference", True  # Identical display names must still resolve by key.
+
+    monkeypatch.setattr(QInputDialog, "getText", rename)
+    current_legend = ax.get_legend()
+    viewer._rename_legend_entry(current_legend, current_legend.get_texts()[1])
+    assert sample.get_label() == viewer.custom_labels["sample"] == "Reference"
+    assert legend_labels()[:2] == ["Reference (E-shift: -0.25 eV)", "Reference (E-shift: +0.45 eV)"]
+    svg = tmp_path / "plot.svg"
+    with rc_context({"svg.fonttype": "none"}):
+        ax.figure.savefig(svg)
+    graphic = svg.read_text(encoding="utf-8")
+    assert "Reference (E-shift: -0.25 eV)" in graphic
+    assert "Reference (E-shift: +0.45 eV)" in graphic
+    assert "Visual energy shifts applied" not in graphic
+
+    np.testing.assert_array_equal(viewer.original_line_data["reference"][0], energy)
+    np.testing.assert_array_equal(viewer.original_line_data["reference"][1], signal)
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Ok)
+    viewer.on_curve_remove_requested("reference")
+    assert legend_labels() == ["Reference (E-shift: +0.45 eV)", "Literature"]
+    np.testing.assert_array_equal(viewer.original_line_data["sample"][0], energy)
+    np.testing.assert_array_equal(viewer.original_line_data["sample"][1], [11., 15., 13.])
+
+
+def test_intensity_match_factor_uses_only_finite_native_samples():
+    from maxiv_exact.plotting.curve_display import intensity_match_factor
+
+    source = (np.array([0., 1., 2., 3., 4.]), np.array([100., 1., np.nan, 3., 200.]))
+    target = (np.array([1.2, 1.8, 2.8, 5.]), np.array([3., 4., 7., 600.]))
+    assert intensity_match_factor(source, target, (3, 1), 2.) == 4.
+    with pytest.raises(ValueError, match="two finite points"):
+        intensity_match_factor(source, target, (1.1, 2.2), 1.)
+    with pytest.raises(ValueError, match="positive, finite intensity range"):
+        intensity_match_factor(source, (target[0], np.ones(4)), (1, 3), 1.)
+
+
+def test_semi_automatic_intensity_matching(viewer):
+    from matplotlib.backend_bases import MouseButton, MouseEvent
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QApplication
+
+    v = viewer
+    x = np.array([0., 1., 2., 3.])
+    y = np.array([1e-15, 2e-15, 3e-15, 9e-14])
+    target_x = np.array([0., 1.3, 2.4, 4.])
+    target_y = np.array([100., 4., 8., 7.])
+    v._add_reference_curve_to_plotted("source", x, y, "Source", {"reference_library_kind": "literature"})
+    v._add_reference_curve_to_plotted("target", target_x, target_y, "Target", {"is_reference": False})
+    v._add_reference_curve_to_plotted("flat", x, [60., 60., 60., 60.], "Flat")
+    source, target, flat = v.plotted_lines.values()
+    c = v.curve_manipulation
+    assert c._apply({source: (3., -2., 1.), target: (2., 2., -0.5)})
+    v.waterfall_checkbox.setChecked(True)
+    v.waterfall_spin.setValue(0.25)
+    v.legend_mode_combo.setCurrentText("None")
+    v.show()
+    c.actions["horizontal"].trigger()
+    v.plotted_ax.set_xlim(0.5, 3.5)
+    v.plotted_ax.set_ylim(-5, 100)
+    canvas, ax = v.canvas_plotted, v.plotted_ax
+    canvas.draw()
+    limits = ax.get_xlim(), ax.get_ylim()
+
+    def mouse(name, xy, button=None):
+        event = MouseEvent(name, canvas, *ax.transData.transform(xy), button=button)
+        canvas.callbacks.process(name, event)
+
+    def click(xy):
+        mouse("button_press_event", xy, MouseButton.LEFT)
+        mouse("button_release_event", xy, MouseButton.LEFT)
+
+    source_point = (source.get_xdata()[1], source.get_ydata()[1])
+    target_point = (target.get_xdata()[2], target.get_ydata()[2])
+    click(source_point)
+    assert c.active is source and c.dialog.match.isEnabled()
+    source_original = c.adjustment(source)
+    target_original = c.adjustment(target)
+    target_display = [values.copy() for values in target.get_data()]
+    offset = c._offsets[source]
+    anchor = c._anchors[source]
+    history_size = len(c._history)
+
+    c.dialog.match.click()
+    assert c.matching and c.dialog.match.text() == "Cancel matching"
+    assert c.dialog.instructions.text() == "Click the target curve on the plot. Esc to cancel."
+    assert canvas.cursor().shape() == Qt.CursorShape.CrossCursor
+    mouse("motion_notify_event", target_point)
+    assert list(c._highlighted_curves()) == [(target, 1.0), (source, 2.0)]
+    click((3.3, 90))
+    assert c.matching and c.active is source and c.drag is None
+    click((flat.get_xdata()[1], flat.get_ydata()[1]))
+    assert "positive, finite intensity range" in c.dialog.error.text()
+    assert c.adjustment(source) == source_original and c.matching
+    c.dialog.match.setFocus()
+    c.dialog.activateWindow()
+    QApplication.processEvents()
+    QTest.keyClick(c.dialog.match, Qt.Key.Key_Escape)
+    assert not c.matching and c.enabled and c.active is source
+    assert canvas.cursor().shape() != Qt.CursorShape.CrossCursor
+    assert len(c._history) == history_size
+    c.dialog.match.click()
+    c.dialog.match.click()
+    assert not c.matching and c.adjustment(source) == source_original
+
+    c.dialog.match.click()
+    click(target_point)
+    assert not c.matching and c.mode == "horizontal" and c.active is source
+    expected = (8. - 4.) * 2. / (3e-15 - 1e-15)
+    assert c.adjustment(source) == (expected, -2., 1.)
+    assert float(c.dialog.scale.text()) == expected
+    assert c._offsets[source] == offset and c._anchors[source] == anchor
+    np.testing.assert_allclose(source.get_ydata(), expected * (y - anchor) + anchor - 2 + offset)
+    assert c.adjustment(target) == target_original
+    np.testing.assert_array_equal(target.get_data(), target_display)
+    np.testing.assert_array_equal(v.original_line_data["source"], [x, y])
+    assert (ax.get_xlim(), ax.get_ylim()) == limits
+    assert len(c._history) == history_size + 1
+    c.undo()
+    assert c.adjustment(source) == source_original
+    c.reset_curve()
+    assert c.adjustment(source) == (1., 0., 0.)
+    c.undo()
+    assert c.adjustment(source) == source_original
+    assert v.plotted_metadata["source"]["reference_library_kind"] == "literature"

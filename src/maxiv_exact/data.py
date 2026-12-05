@@ -707,6 +707,8 @@ class DataMixin:
         self.plotted_lines.clear()
         self.plotted_list.clear()
         self.original_line_data.clear()
+        if controller := getattr(self, "curve_manipulation", None):
+            controller.sync()
         self.update_file_label()
         self.update_pass_button_state()
         # Ensure the 'All in channel' combo is populated after opening files

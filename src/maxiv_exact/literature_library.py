@@ -1,5 +1,7 @@
 """Identify literature files and read their authoritative conditions of use."""
 
+import os
+import sys
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -11,6 +13,17 @@ from .reference_library import HIERARCHICAL_VERSION, library_version, text
 
 DISCLAIMER_PATH = "/documentation/disclaimer"
 ACCEPTANCE_HEADING = "\n\n### Acceptance statement\n\n"
+
+
+def literature_library_candidates(configured_path):
+    """Return configured and shared locations in discovery order."""
+    shared = None
+    if sys.platform == "win32":
+        program_data = os.environ.get("ProgramData") or os.environ.get("ALLUSERSPROFILE")
+        if program_data:
+            shared = Path(program_data) / "MAXIV-EXACT" / "literature_library.h5"
+    paths = (configured_path, os.environ.get("EXACT_LITERATURE_LIBRARY"), shared)
+    return list(dict.fromkeys(Path(path) for path in paths if path and Path(path).is_absolute()))
 
 
 def is_literature_library(file):

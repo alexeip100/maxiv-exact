@@ -1,1 +1,1 @@
-global-exclude literature_library*.h5
+global-exclude literature_library*.h5 literature_library*.hdf5

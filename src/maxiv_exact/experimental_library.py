@@ -21,7 +21,9 @@ def _assert_experimental(file):
     if (file.attrs.get("database_role") or file.attrs.get("disclaimer_summary")
             or file.attrs.get("created_with") == "xas_literature_pilot"
             or Path(file.filename).name.lower().startswith("literature_library")):
-        raise ValueError("This library is not a writable experimental library")
+        raise ValueError(
+            "This file is not a writable experimental library. Open literature libraries from the Literature tab."
+        )
 
 
 @contextmanager
@@ -48,9 +50,7 @@ def initialize_personal_library(destination, seed):
         with _new_file(destination) as temporary:
             if seed.is_file():
                 shutil.copyfile(seed, temporary)
-                with h5py.File(temporary, "r") as file:
-                    _assert_experimental(file)
-                ReferenceLibrary(temporary).entries()
+                ExperimentalLibrary(temporary).reader.entries()
             else:
                 with h5py.File(temporary, "x") as file:
                     file.attrs.update(library_version=HIERARCHICAL_VERSION,
@@ -98,7 +98,7 @@ def _verify_object(original, copied):
 def migrate_legacy_library(source, destination):
     """Create a verified hierarchical copy without replacing either input or destination."""
     source = Path(source)
-    entries = ReferenceLibrary(source).entries()
+    entries = ExperimentalLibrary(source).reader.entries()
     paths = {entry.group_path: spectrum_path(entry.metadata, entry.group_path.rsplit("/", 1)[-1])
              for entry in entries}
     with h5py.File(source, "r") as original:
@@ -138,6 +138,7 @@ class ExperimentalLibrary:
 
     def __init__(self, path):
         self.path = Path(path).resolve()
+        self.reader = ReferenceLibrary(self.path, validate_file=_assert_experimental)
 
     @contextmanager
     def _edit(self):

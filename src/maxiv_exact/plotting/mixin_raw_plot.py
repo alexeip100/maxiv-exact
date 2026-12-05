@@ -176,7 +176,7 @@ class RawPlotMixin:
                         pass
                     try:
                         if hasattr(self, "rescale_plotted_axes"):
-                            self.rescale_plotted_axes()
+                            self.recompute_waterfall_layout()
                         else:
                             self._apply_grid_mode()
                     except Exception:
@@ -361,8 +361,8 @@ class RawPlotMixin:
 
         self.data_tabs.setCurrentIndex(2)
         try:
-            if hasattr(self, "rescale_plotted_axes"):
-                self.rescale_plotted_axes()
+            if hasattr(self, "recompute_waterfall_layout"):
+                self.recompute_waterfall_layout()
             else:
                 self._apply_grid_mode()
         except Exception:

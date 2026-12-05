@@ -156,36 +156,6 @@ class ProcessingMixin:
             bg = np.zeros_like(x_eval, dtype=float)
         return bg, p
 
-    def recompute_waterfall_layout(self, *, preserve_view=False):
-        """(Re)apply Waterfall (Uniform step) based on the checkbox + slider/spin."""
-        enabled = False
-        try:
-            enabled = bool(getattr(self, 'waterfall_checkbox', None) and self.waterfall_checkbox.isChecked())
-        except Exception:
-            enabled = False
-
-        # Enable/disable controls
-        try:
-            self.waterfall_slider.setEnabled(enabled)
-            self.waterfall_spin.setEnabled(enabled)
-        except Exception:
-            pass
-
-        if not enabled:
-            try:
-                self.restore_original_line_data()
-                self.rescale_plotted_axes(preserve_view=preserve_view)
-                if hasattr(self, 'canvas_plotted'):
-                    self.canvas_plotted.draw()
-            except Exception:
-                pass
-            return
-
-        # Delegate to apply_waterfall_shift (Uniform step only)
-        try:
-            self.apply_waterfall_shift(preserve_view=preserve_view)
-        except Exception as ex:
-            print('apply_waterfall_shift error:', ex)
     def reset_manual_mode(self):
         self.manual_mode = False
         self.manual_points = []

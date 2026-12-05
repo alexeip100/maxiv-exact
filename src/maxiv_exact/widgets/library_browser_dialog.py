@@ -7,14 +7,15 @@ from urllib.parse import urlsplit
 
 import numpy as np
 from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtGui import QColor, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
-    QPushButton, QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolButton, QTreeWidget,
+    QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle, QTabWidget, QToolButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..appearance import SETTINGS_APPLICATION, SETTINGS_ORGANIZATION
-from ..literature_library import read_literature_terms
+from ..literature_library import literature_library_candidates, read_literature_terms
 from ..reference_library import ReferenceLibrary, text
 from .literature_terms_dialog import LiteratureTermsDialog, accept_literature_terms
 from .reference_metadata import ReferenceMetadata
@@ -267,6 +268,8 @@ class LibraryBrowserDialog(QDialog):
         self.literature.controls.addStretch()
         self.disclaimer.hide()
         self.locate.clicked.connect(self._locate)
+        self._literature_empty = self._make_literature_empty_state()
+        self.literature.layout.addWidget(self._literature_empty, 1)
         self.disclaimer.clicked.connect(self._show_disclaimer)
         actions = QHBoxLayout()
         actions.addStretch()
@@ -283,23 +286,70 @@ class LibraryBrowserDialog(QDialog):
             pane.tree.itemSelectionChanged.connect(self._sync_controls)
         self._sync_controls()
 
+    def _make_literature_empty_state(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(6)
+        center = Qt.AlignmentFlag.AlignHCenter
+        layout.addStretch()
+
+        palette = self.palette()
+        foreground = palette.color(QPalette.ColorRole.WindowText).getRgbF()[:3]
+        background = palette.color(QPalette.ColorRole.Window).getRgbF()[:3]
+        muted = QColor.fromRgbF(*(0.73 * text + 0.27 * surface
+                                  for text, surface in zip(foreground, background)))
+        pixmap = self.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon).pixmap(24, 24)
+        painter = QPainter(pixmap)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        painter.fillRect(pixmap.rect(), muted)
+        painter.end()
+        icon = QLabel()
+        icon.setPixmap(pixmap)
+        layout.addWidget(icon, alignment=center)
+        heading = QLabel("<big><b>Literature XAS Reference Library</b></big>")
+        heading.setAlignment(center)
+        heading.setWordWrap(True)
+        layout.addWidget(heading)
+        layout.addSpacing(2)
+
+        for text in (
+            "No literature reference library is currently available.",
+            "Locate a compatible library file to browse and load reference spectra.",
+        ):
+            label = QLabel(text)
+            label.setWordWrap(True)
+            label.setAlignment(center)
+            label.setStyleSheet(f"color: {muted.name()};")
+            layout.addWidget(label)
+
+        layout.addSpacing(6)
+        locate = QPushButton("Locate library…")
+        locate.clicked.connect(self._locate)
+        layout.addWidget(locate, alignment=center)
+        layout.addStretch()
+        return page
+
     def _sync_controls(self):
         self.load_button.setEnabled(bool(self.tabs.currentWidget().selected()))
         self.btn_delete.setEnabled(len(self.experimental.selected()) == 1)
 
     def _tab_changed(self, index):
         if index == 1:
-            path = self.settings.value(_SETTINGS_KEY, "", type=str)
-            if path:
-                self._open_literature(path)
+            configured = self.settings.value(_SETTINGS_KEY, "", type=str)
+            for path in literature_library_candidates(configured):
+                if self._open_literature(path, automatic=True) is not False:
+                    break
             else:
-                self._literature_unavailable("Locate a separately maintained XAS literature reference library to browse it.")
+                self._literature_unavailable()
         self._sync_controls()
 
-    def _literature_unavailable(self, message):
+    def _literature_unavailable(self):
         self.terms = None
         self.disclaimer.hide()
-        self.literature.set_library(None, [], message)
+        self.locate.hide()
+        self.literature.set_library(None, [])
+        self._literature_empty.show()
         self._sync_controls()
 
     def _locate(self):
@@ -309,26 +359,32 @@ class LibraryBrowserDialog(QDialog):
         if path and self._open_literature(path):
             self.settings.setValue(_SETTINGS_KEY, str(self.terms.path))
 
-    def _open_literature(self, path):
+    def _open_literature(self, path, *, automatic=False):
+        """Return True on success, False for an invalid candidate, and None on decline."""
         try:
             terms = read_literature_terms(path)
-            if not accept_literature_terms(self, terms):
-                self._literature_unavailable("")
-                self.tabs.setCurrentWidget(self.experimental)
-                return False
-            if not terms.matches_file():
-                raise ValueError("The library changed while opening it. Try again.")
-            if self.terms and self.terms.identity == terms.identity:
+            if self.terms and self.terms.identity == terms.identity and terms.matches_file():
                 return True
             library = ReferenceLibrary(terms.path)
             entries = library.entries()
             if not entries:
                 raise ValueError("The literature library contains no reference spectra.")
-        except _ERRORS as exc:
-            self._literature_unavailable(f"Literature library unavailable. {exc}")
+            if not terms.matches_file():
+                raise ValueError("The library changed while opening it. Try again.")
+            if not accept_literature_terms(self, terms):
+                self._literature_unavailable()
+                self.tabs.setCurrentWidget(self.experimental)
+                return None
+            if not terms.matches_file():
+                raise ValueError("The library changed while opening it. Try again.")
+        except _ERRORS:
+            if not automatic:
+                self._literature_unavailable()
             return False
         self.terms = terms
         self.literature.set_library(library, entries, terms=terms)
+        self._literature_empty.hide()
+        self.locate.show()
         self.disclaimer.show()
         self._sync_controls()
         return True
@@ -346,8 +402,8 @@ class LibraryBrowserDialog(QDialog):
             try:
                 if read_literature_terms(self.terms.path).identity != self.terms.identity:
                     raise ValueError("The library changed. Reopen it before loading spectra.")
-            except _ERRORS as exc:
-                self._literature_unavailable(str(exc))
+            except _ERRORS:
+                self._literature_unavailable()
                 return
         self._selection = pane.library, entries, pane is self.literature
         self.accept()

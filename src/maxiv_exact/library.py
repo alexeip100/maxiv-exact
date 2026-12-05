@@ -113,9 +113,10 @@ class LibraryMixin:
         self._warn_experimental_library()
         try:
             path = self._ensure_library_file()
-            library = ReferenceLibrary(path)
+            experimental = ExperimentalLibrary(path)
+            library = experimental.reader
             entries = library.entries()
-            delete_reference = ExperimentalLibrary(path).delete
+            delete_reference = experimental.delete
             error = ""
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
             library, entries, delete_reference = None, [], None
@@ -139,6 +140,7 @@ class LibraryMixin:
         self._plot_library_entries(library, [entry], literature=True)
 
     def _plot_library_entries(self, library, entries, *, literature):
+        added = False
         for entry in entries:
             try:
                 x, y = library.load(entry)
@@ -166,3 +168,7 @@ class LibraryMixin:
                 serial += 1
                 key = f"{base_key}#{serial}"
             self._add_reference_curve_to_plotted(key, x, y, entry.label, metadata)
+            added |= key in self.plotted_lines
+
+        if added:
+            self.recompute_waterfall_layout()

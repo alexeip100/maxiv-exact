@@ -395,6 +395,14 @@ Checkbox: **Annotation**
 
 ### Bottom row controls
 
+#### Curve manipulation
+
+Use the two blue arrow buttons on the Plotted Data toolbar. In **Vertical curve manipulation**, left-drag a curve to displace it and right-drag to scale its intensity. In **Horizontal curve manipulation**, left-drag to shift its photon energy visually. The curve’s legend entry shows its live signed shift to 0.01 eV and appears in graphical exports when the legend is visible. Enter all three parameters directly in the same floating dialog and click **Apply**. Scaling pivots around the 5th percentile of the curve's original finite intensities. This is a graphical anchor.
+
+Click a curve to keep it highlighted as active. Click empty plot space to clear the selection. **Match intensity to…** lets you click another visible curve as a target. EXACT matches the peak-to-peak intensity ranges in the current energy window and changes only the source scale. Press **Esc** or **Cancel matching** to leave both curves as they were.
+
+Use **Undo**, **Reset curve**, or **Reset all** for individual adjustments. The resets are undoable. **Ctrl+Z** works while the mode is active. Text fields keep their own text-editing undo. Waterfall remains independent. Dragging leaves both axes fixed, and **Home** fits the displayed curves.
+
 #### Waterfall
 Checkbox + slider/spinbox (enabled only when Waterfall is enabled).  
 Applies a uniform vertical offset to separate many curves visually.
@@ -405,12 +413,13 @@ Dropdown: `None / Coarse / Fine / Finest`
 
 #### Load reference
 Button: **Load reference**
-Opens the hierarchical reference browser on the **Experimental** tab. Select spectra and choose **Load selected**. **Delete reference** is available for an experimental entry. On the **Literature** tab, **Locate library…** selects the external HDF5 file and **Disclaimer** reopens the conditions of use.
+Opens the hierarchical reference browser on the **Experimental** tab. Select spectra and choose **Load selected**. **Delete reference** is available for an experimental entry. The **Literature** tab checks the saved path, the `EXACT_LITERATURE_LIBRARY` path, and the shared Windows ProgramData location. **Locate library…** selects the external HDF5 file manually, and **Disclaimer** reopens the conditions of use.
 
 #### Export/Import
 Button opens a menu:
-- **Export CSV**
-- **Import CSV**
+- **Export CSV → Displayed intensities** includes individual scale, displacement, and waterfall offsets.
+- **Export CSV → Original intensities** uses the arrays transferred to Plotted Data. Both options use original photon energies.
+- **Import CSV** loads curves into Plotted Data.
 
 Export naming depends on Legend mode:
 - **Entry number** → headers are entry numbers (requires entry ids)
@@ -428,6 +437,8 @@ This opens the **decomposition window** and (optionally) sends curves from Plott
 
 ##### Role in the workflow
 Use these tools when you have a series of comparable spectra and want to examine dominant variations, estimate the number of significant components, or model the series using non-negative or constrained components. Detailed guidance on PCA, NMF, MCR-ALS, anchors, constraints, diagnostics, and interpretation is available from **Help inside the decomposition window**.
+
+All transferred spectra must share the same original photon-energy grid. Visual energy shifts do not change grid compatibility.
 
 ##### What happens when you click PCA
 - Eligible visible curves are transferred to the decomposition window. Literature reference curves are excluded.

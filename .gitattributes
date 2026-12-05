@@ -1,1 +1,2 @@
 literature_library*.h5 export-ignore
+literature_library*.hdf5 export-ignore

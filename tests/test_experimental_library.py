@@ -84,8 +84,8 @@ def test_personal_copy_and_writes_preserve_seed(tmp_path, hierarchical):
     assert initialize_personal_library(path, seed) == path
     assert path.read_bytes() == snapshot
 
-    reader = ReferenceLibrary(path)
     writer = ExperimentalLibrary(path)
+    reader = writer.reader
     metadata = dict(source_file="new", source_entry="entry1", detector="TEY")
     assert writer.check_add(metadata) == (False, 0)
     writer.add([1., 2.], [3., 4.], metadata, 0)

@@ -1,5 +1,6 @@
 """Grid/axes helpers for the plotted canvas (Phase 2 refactor)."""
 
+import numpy as np
 from matplotlib.ticker import AutoMinorLocator
 
 
@@ -82,25 +83,36 @@ class GridAxesMixin:
         except Exception:
             pass
 
-    def rescale_plotted_axes(self, *, preserve_view=False):
-        x_all, y_all = [], []
-        for key, line in self.plotted_lines.items():
+    def rescale_plotted_axes(self, *, preserve_view=False, home_only=False):
+        ranges = [[], []]
+        for line in self.plotted_lines.values():
             if line.get_visible():
-                x = line.get_xdata(); y = line.get_ydata()
-                if x is not None and len(x):
-                    x_all.extend(x)
-                if y is not None and len(y):
-                    y_all.extend(y)
-        if x_all and y_all:
-            xmin, xmax = min(x_all), max(x_all)
-            ymin, ymax = min(y_all), max(y_all)
-            x_margin = (xmax - xmin) * 0.05 if (xmax - xmin) else 1
-            y_margin = (ymax - ymin) * 0.05 if (ymax - ymin) else 1
-            xlim = (xmin - x_margin, xmax + x_margin)
-            ylim = (ymin - y_margin, ymax + y_margin)
+                for ranges_for_axis, values in zip(ranges, line.get_data(), strict=True):
+                    values = np.asarray(values)
+                    values = values[np.isfinite(values)]
+                    if values.size:
+                        ranges_for_axis.append((float(values.min()), float(values.max())))
+
+        def padded_limits(bounds):
+            low = min(pair[0] for pair in bounds)
+            high = max(pair[1] for pair in bounds)
+            margin = high * 0.05 - low * 0.05 if high != low else max(1.0, abs(high) * 0.05)
+            limit = np.finfo(float).max
+            return max(-limit, low - margin), min(limit, high + margin)
+
+        if all(ranges):
+            xlim, ylim = map(padded_limits, ranges)
             ax = self.plotted_ax
             toolbar = getattr(self, "toolbar_plotted", None)
             stack = getattr(toolbar, "_nav_stack", None)
+            if home_only:
+                if toolbar is not None:
+                    if not stack:
+                        toolbar.push_current()
+                    home = stack[0].get(ax)
+                    if home is not None:
+                        home[0].update(xlim=xlim, ylim=ylim)
+                return
             home = stack[0].get(ax) if preserve_view and stack else None
             if home is not None:
                 # Home and the full-view history entries share this view.

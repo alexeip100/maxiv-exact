@@ -134,6 +134,8 @@ class CorePlottingMixin:
 
 
     def on_tab_changed(self, index):
+        if index != 2 and (controller := getattr(self, "curve_manipulation", None)):
+            controller.deactivate()
         if index == 0:
             self.update_plot_raw()
             if hasattr(self, "raw_tree"):

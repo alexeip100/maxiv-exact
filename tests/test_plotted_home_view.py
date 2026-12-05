@@ -14,5 +14,6 @@ def test_rescale_updates_matplotlib_home_view():
 
 def test_passing_curves_refreshes_plotted_full_view():
     text = RAW.read_text(encoding="utf-8")
-    # Both multi-pass and ordinary pass paths should establish the new full-data view.
-    assert text.count('if hasattr(self, "rescale_plotted_axes")') >= 2
+    # Both pass paths refresh the waterfall display, including the full-data view.
+    passing = text.split("def pass_to_plotted_no_clear", 1)[1].split("    def ", 1)[0]
+    assert passing.count("self.recompute_waterfall_layout()") == 2

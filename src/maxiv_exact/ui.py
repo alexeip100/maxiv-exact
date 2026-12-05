@@ -23,6 +23,7 @@ from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as Navigation
 
 from .data import DataMixin, REFERENCE_RECORD_ROLE
 from .processing import ProcessingMixin
+from .plotting.curve_manipulation import CurveManipulation, PlottedNavigationToolbar
 from .plotting import PlottingMixin
 from .ui_treeviews import TreeViewMixin
 from .export import ExportMixin
@@ -102,6 +103,8 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
                     window.destroyed.connect(self._continue_nexafs_close)
                 event.ignore()
                 return
+        if controller := getattr(self, "curve_manipulation", None):
+            controller.deactivate()
         # Help browsers are modeless windows; the main usage browser has no
         # Qt parent, so explicitly close it when the application window closes.
         for attr in ("_help_dialog", "_whats_new_dialog"):
@@ -253,32 +256,9 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
             pass
 
     def on_plotted_list_reordered(self):
-        """After drag-drop: recompute Waterfall using list order, rebuild legend, redraw."""
-        # 1) Restore original data (if helper exists) so Waterfall applies cleanly
-        try:
-            if hasattr(self, "restore_original_line_data"):
-                self.restore_original_line_data()
-        except Exception:
-            pass
-
-        # 2) Re-apply Waterfall (reuse existing implementation)
-        try:
-            if hasattr(self, "recompute_waterfall_layout"):
-                self.recompute_waterfall_layout()
-            elif hasattr(self, "apply_waterfall_shift"):
-                self.apply_waterfall_shift()
-            else:
-                if hasattr(self, "rescale_plotted_axes"):
-                    self.rescale_plotted_axes()
-        except Exception:
-            pass
-
-        # 3) Rebuild the legend to follow the Plotted list order
-        try:
-            if hasattr(self, "update_legend"):
-                self.update_legend()
-        except Exception:
-            pass
+        """Recompute waterfall offsets and legend order after a list move."""
+        self.recompute_waterfall_layout()
+        self.update_legend()
 
     def _on_tree_current_item_changed(self, current, previous=None):
         """Keep scalar/text display in sync when navigating the HDF5 tree via keyboard."""
@@ -1067,7 +1047,8 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
         self.chk_show_annotation.stateChanged.connect(self._on_plotted_annotation_checkbox_toggled)
 
         self.plot_left_layout.addWidget(self.plotted_controls_top, 0)
-        self.toolbar_plotted = NavigationToolbar(self.canvas_plotted, self)
+        self.toolbar_plotted = PlottedNavigationToolbar(self.canvas_plotted, self)
+        self.curve_manipulation = CurveManipulation(self)
         self.plot_left_layout.addWidget(self.toolbar_plotted)
         self.plot_left_layout.addWidget(self.canvas_plotted, 1)
 
@@ -1126,9 +1107,13 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
 
         # Export/Import popup menu for Plotted Data
         self.export_import_plotted_menu = QMenu(self)
-        self.action_export_csv_plotted = self.export_import_plotted_menu.addAction("Export CSV")
+        csv_export = self.export_import_plotted_menu.addMenu("Export CSV")
+        self.action_export_csv_plotted = csv_export.addAction("Displayed intensities")
+        csv_export.setDefaultAction(self.action_export_csv_plotted)
+        self.action_export_csv_original = csv_export.addAction("Original intensities")
         self.action_import_csv_plotted = self.export_import_plotted_menu.addAction("Import CSV")
-        self.action_export_csv_plotted.triggered.connect(self.export_ascii_plotted)
+        self.action_export_csv_plotted.triggered.connect(lambda: self.export_ascii_plotted())
+        self.action_export_csv_original.triggered.connect(lambda: self.export_ascii_plotted(as_plotted=False))
         self.action_import_csv_plotted.triggered.connect(self.import_csv_plotted)
         self.export_import_plotted_button.clicked.connect(
             lambda: self.export_import_plotted_menu.exec(
@@ -1677,6 +1662,7 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
         and adds strict scientific gating:
           - Waterfall must be OFF
           - post_normalization must be 'Area' for all selected curves
+          - Original photon-energy grids must match
           - Legend must not be 'None' and names must be resolvable
         """
         try:
@@ -1803,15 +1789,6 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
                 return None
 
             headers = []
-            y_columns = []
-
-            # Use X from first visible line; min_len truncation mirrors Export CSV
-            first_line = self.plotted_lines.get(visible_keys[0])
-            if first_line is None:
-                QMessageBox.warning(self, "PCA Transfer Blocked", "Internal error: first plotted curve line not found.")
-                return
-            x_data = np.asarray(first_line.get_xdata()).ravel()
-            min_len = len(x_data)
 
             # 4) Scientific gating: post_normalization must be Area for all curves
             bad_area = []
@@ -1827,28 +1804,35 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
                                     "Please ensure post-normalization is set to 'Area' before plotting/passing curves.")
                 return
 
-            # Build columns and headers (min_len truncation, no X-grid equality check — same as Export CSV)
+            originals = [self.original_line_data.get(key) for key in visible_keys]
+            if any(arrays is None for arrays in originals):
+                QMessageBox.warning(self, "PCA Transfer Blocked", "Original spectrum data are unavailable.")
+                return
+            pairs = [(np.asarray(x), np.asarray(y)) for x, y in originals]
+            x_out = pairs[0][0]
+            if any(x.ndim != 1 or x.shape != y.shape or not x.size for x, y in pairs):
+                QMessageBox.warning(self, "PCA Transfer Blocked", "Each spectrum needs paired energy and intensity values.")
+                return
+            if any(not np.array_equal(x_out, x) for x, _ in pairs[1:]):
+                QMessageBox.warning(
+                    self, "PCA Transfer Blocked",
+                    "The selected spectra have different original photon-energy grids. "
+                    "Select only spectra measured or processed on the same grid. "
+                    "Visual energy shifts do not change the original grids.",
+                )
+                return
+            y_columns = [y for _, y in pairs]
+
             if legend_mode == "Entry number":
                 for key in visible_keys:
-                    ln = self.plotted_lines.get(key)
-                    if ln is None:
-                        continue
-                    y = np.asarray(ln.get_ydata()).ravel()
-                    min_len = min(min_len, len(y))
                     entry_num = _entry_digits_from_meta(key)
                     if not entry_num:
                         QMessageBox.warning(self, "PCA Transfer Blocked",
                                             "Cannot label curves by entry number: one or more selected curves has no entry id.")
                         return
                     headers.append(entry_num)
-                    y_columns.append(y)
             else:  # User-defined
                 for key in visible_keys:
-                    ln = self.plotted_lines.get(key)
-                    if ln is None:
-                        continue
-                    y = np.asarray(ln.get_ydata()).ravel()
-                    min_len = min(min_len, len(y))
                     lbl = None
                     try:
                         lbl = self.custom_labels.get(key)
@@ -1860,10 +1844,6 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
                                             "Please name all selected curves (or switch Legend to 'Entry number').")
                         return
                     headers.append(str(lbl).strip())
-                    y_columns.append(y)
-
-            x_out = x_data[:min_len]
-            y_out = [np.asarray(y)[:min_len] for y in y_columns]
 
             # 5) Open (or reuse) decomposition window and inject dataset
             try:
@@ -1876,7 +1856,7 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
             try:
                 if getattr(self, "_decomp_window", None) is None:
                     self._decomp_window = DecompWindow()
-                self._decomp_window.set_dataset(x_out, y_out, headers)
+                self._decomp_window.set_dataset(x_out, y_columns, headers)
                 self._decomp_window.show()
                 try:
                     self._decomp_window.raise_()

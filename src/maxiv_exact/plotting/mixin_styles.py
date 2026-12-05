@@ -79,8 +79,8 @@ class StylesMixin:
     def change_curve_visibility(self, key, visible):
         if key in self.plotted_lines:
             self.plotted_lines[key].set_visible(visible)
+            self.recompute_waterfall_layout()
             self.update_legend()
-            self.rescale_plotted_axes()
 
     def change_curve_style(self, key, style, size):
         if key in self.plotted_lines:

@@ -225,6 +225,9 @@ class LegendMixin:
         - If the picked artist is the annotation text object, open a dialog to edit it.
         - If the picked artist is a legend text entry, open a dialog to rename the curve.
         """
+        controller = getattr(self, "curve_manipulation", None)
+        if controller is not None and controller.enabled:
+            return
         artist = getattr(event, "artist", None)
 
         # 1) Annotation editing
@@ -396,55 +399,17 @@ class LegendMixin:
             QTimer.singleShot(0, lambda: self._rename_legend_entry(leg, artist))
 
     def _rename_legend_entry(self, leg, artist):
-        if leg is self.plotted_ax.get_legend() and artist in leg.get_texts():
-            texts = list(leg.get_texts())
-            old_text = artist.get_text()
-            new_text, ok = QInputDialog.getText(
-                self,
-                "Rename Curve",
-                "New legend name:",
-                text=old_text,
-            )
-            if ok and new_text:
-                # Map the clicked legend text to the corresponding plotted curve.
-                # We use the legend's current ordering (stored when the legend is rebuilt)
-                # so renaming is unambiguous even when multiple curves share the same
-                # placeholder label (<select curve name>).
-                key_to_rename = None
-                try:
-                    idx_text = texts.index(artist)
-                except Exception:
-                    idx_text = None
-                try:
-                    legend_keys = getattr(self, "_legend_keys_in_order", None)
-                    if idx_text is not None and isinstance(legend_keys, (list, tuple)) and 0 <= idx_text < len(legend_keys):
-                        key_to_rename = str(legend_keys[idx_text])
-                except Exception:
-                    key_to_rename = None
-
-                if key_to_rename is None:
-                    try:
-                        for k, ln in getattr(self, "plotted_lines", {}).items():
-                            current_label = getattr(self, "custom_labels", {}).get(k)
-                            if (current_label is None and old_text == "<select curve name>") or (current_label == old_text):
-                                key_to_rename = k
-                                break
-                    except Exception:
-                        key_to_rename = None
-
-                if key_to_rename is not None:
-                    try:
-                        self.custom_labels[key_to_rename] = str(new_text)
-                    except Exception:
-                        pass
-                    try:
-                        ln = getattr(self, "plotted_lines", {}).get(key_to_rename)
-                        if ln is not None:
-                            ln.set_label(str(new_text))
-                    except Exception:
-                        pass
-
-                self.update_legend()
+        if leg is not self.plotted_ax.get_legend() or artist not in leg.get_texts():
+            return
+        index = leg.get_texts().index(artist)
+        key = self._legend_keys_in_order[index]
+        new_text, ok = QInputDialog.getText(
+            self, "Rename Curve", "New legend name:", text=self._legend_base_labels[key],
+        )
+        if ok and new_text and key in self.plotted_lines:
+            self.custom_labels[key] = str(new_text)
+            self.plotted_lines[key].set_label(str(new_text))
+            self.update_legend()
 
 
     def _keep_legend_inside_axes(self, ax, leg, pad: float = 0.01) -> None:
@@ -511,6 +476,26 @@ class LegendMixin:
                     pass
         except Exception:
             return
+    def _legend_label_with_shift(self, key, label):
+        controller = getattr(self, "curve_manipulation", None)
+        line = self.plotted_lines.get(key)
+        if controller is None or line is None:
+            return label
+        shift = f"{controller.adjustment(line)[2]:+.2f}"
+        if shift in ("+0.00", "-0.00"):
+            return label
+        return f"{label} (E-shift: {shift} eV)"
+
+    def refresh_plotted_legend_shifts(self):
+        """Refresh the existing text artists without relaying out the plot."""
+        legend = self.plotted_ax.get_legend()
+        if legend is None or legend is not getattr(self, "_plotted_legend", None):
+            return
+        for key, text in zip(self._legend_keys_in_order, legend.get_texts()):
+            label = self._legend_label_with_shift(key, self._legend_base_labels[key])
+            if text.get_text() != label:
+                text.set_text(label)
+
     def update_legend(self):
         """Rebuild the legend so its order follows the Plotted list (visible curves only)."""
         try:
@@ -664,6 +649,10 @@ class LegendMixin:
                 if not lbl:
                     lbl = "<select curve name>"
                 labels.append(lbl)
+
+            self._legend_base_labels = dict(zip(legend_keys_in_order, labels))
+            labels = [self._legend_label_with_shift(key, label)
+                      for key, label in self._legend_base_labels.items()]
 
             if not hasattr(self, "plotted_ax"):
                 # Nothing to draw the legend on

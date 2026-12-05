@@ -155,6 +155,22 @@ python -m pytest
 
 Copyright (c) 2026 Alexei Preobrajenski, MAX IV Laboratory. See [LICENSE](LICENSE).
 
+## Literature reference library deployment
+
+The literature XAS library is maintained and deployed separately. On Windows,
+place it at `%ProgramData%\MAXIV-EXACT\literature_library.h5` (normally
+`C:\ProgramData\MAXIV-EXACT\literature_library.h5`). Give EXACT users read
+access. For a centrally maintained library on any platform, set
+`EXACT_LITERATURE_LIBRARY` to the full file path in the environment that launches
+EXACT. The path can point to a network share.
+
+The **Literature** tab checks EXACT's remembered manual path first, then the
+environment variable, then the shared Windows location. It skips missing,
+unreadable, or incompatible files. **Locate library…** is always available and
+remembers a successful manual selection. Opening a library requires acceptance
+of its conditions of use for the session. EXACT opens the file read-only.
+Deployment and directory creation are handled outside EXACT.
+
 ## Experimental reference library
 
 EXACT stores the writable experimental library as `library.h5` in its Qt
@@ -169,7 +185,8 @@ back up that file **before** uninstalling or upgrading. The package installer
 may replace it. To restore the saved file, place it in the EXACT application
 data folder as `library.h5` before first use. If the destination already
 exists, back it up and choose which copy to keep. EXACT can read and edit
-the old flat format.
+the old flat format. If the personal file is incompatible, EXACT reports the
+problem and leaves the file untouched.
 
 To convert a saved flat file, run the following command and choose a new
 destination. The command verifies the copy and leaves the input in place.

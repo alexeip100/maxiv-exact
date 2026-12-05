@@ -262,7 +262,7 @@ Before you export, decide how you want the columns to be named:
 - **None** → export is blocked (there is no naming scheme).
 
 Then:
-1) Click **Export/Import → Export CSV**.
+1) Choose **Export/Import → Export CSV → Displayed intensities** to include the visible scale, displacement, and waterfall offsets. Choose **Original intensities** to export the original transferred intensities. Both choices preserve the current plot and use the original photon-energy grids.
 2) If prompted, confirm **Align to a common energy grid**. The CSV uses the first visible curve's energy points within the shared range and linearly interpolates the other curves onto them. Choose **Cancel** to keep the original grids by exporting one visible curve at a time.
 3) Choose where to save.
 
@@ -293,7 +293,7 @@ Use reference spectra to compare your data with an experimental standard, a prev
 
 ### Load references for comparison
 1. Click **Load reference** in Plotted Data. **Experimental** opens first.
-2. For literature spectra, open **Literature**, click **Locate library…** if needed, and accept the conditions of use for this session. EXACT remembers the path.
+2. For literature spectra, open **Literature** and accept the conditions of use for this session. If automatic discovery finds no compatible file, choose **Locate library…**. EXACT remembers a successful manual selection.
 3. Expand the tree by element and edge. Select one spectrum to inspect its details or expand **Full metadata** to see its complete record.
 4. Select spectra with Ctrl or Shift to overlay them in the preview. Click **Load selected** to add them to Plotted Data, where you can style or reorder them alongside measured curves. Graphical export includes the visual overlay. CSV export excludes literature curves.
 5. To remove an experimental entry permanently, select it and click **Delete reference** in the **Experimental** tab.
@@ -344,7 +344,7 @@ The decomposition window helps you answer questions like:
 2) Click **Pass** to move them into **Plotted Data**.  
 3) Make sure **Waterfall** is OFF (waterfall is for visualization, not analysis).  
 4) Make sure **Legend** is not **None** so the spectra have names.  
-5) Click **PCA**.
+5) Make sure the visible spectra share the same original photon-energy grid, then click **PCA**. Visual energy shifts do not make different grids compatible.
 
 If requirements are met, curves are sent into the decomposition window where you can run PCA/NMF/MCR‑ALS. Use **Help inside the decomposition window** for method-specific guidance, parameters, diagnostics, and interpretation.
 

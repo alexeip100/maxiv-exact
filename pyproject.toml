@@ -47,4 +47,8 @@ include = ["maxiv_exact*"]
 maxiv_exact = ["docs/*.md", "docs/*.json", "library.h5", "example_data/*", "assets/*.ico", "assets/*.icns", "assets/*.png", "resources/*.h5", "resources/mathjax/*.js", "resources/mathjax/*.txt"]
 
 [tool.setuptools.exclude-package-data]
-"*" = ["literature_library*.h5", "resources/literature_library*.h5", "example_data/literature_library*.h5"]
+"*" = [
+  "literature_library*.h5", "literature_library*.hdf5",
+  "resources/literature_library*.h5", "resources/literature_library*.hdf5",
+  "example_data/literature_library*.h5", "example_data/literature_library*.hdf5",
+]

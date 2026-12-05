@@ -249,6 +249,18 @@ The right panel contains three main tabs: **Raw Data**, **Processed Data**, and 
   toolbar). Energy (x-axis) is auto-detected from typical energy arrays (with a fallback to an index axis if none are found). Curve labels initially include
   information like *entry + channel* (or “Summed Curve”).
 
+### Curve manipulation
+
+Select the blue **Vertical curve manipulation** arrow on the Plotted Data toolbar and click a visible curve. Drag with the left button to shift it vertically. Drag with the right button to expand or compress its intensity by a factor of two per 100 pixels. The scale pivots around the 5th percentile of the original finite intensities, a graphical anchor for comparison. The photon-energy grid and transferred data are preserved.
+
+Clicking a curve keeps it highlighted as the active curve. Hovering over another curve gives it a lighter highlight. Click empty plot space to clear the selection. These highlights are visible only while manipulating curves.
+
+Use the blue **Horizontal curve manipulation** arrow and left-drag to shift a curve along the energy axis. Each shifted curve’s legend entry updates to show its signed shift to 0.01 eV, for example `(E-shift: +0.45 eV)`. The label disappears when the shift rounds to zero. Graphical exports include these annotations when the legend is visible. CSV export uses the original photon-energy values. Use **Calibrate energy** in Processed Data for scientific energy calibration.
+
+Enter a scaling factor, displacement, or visual energy shift in the floating dialog and click **Apply**. **Undo** or **Ctrl+Z** reverses the latest adjustment, including **Reset curve** and **Reset all**. Ctrl+Z inside a numerical field still undoes edits to that field. Closing the dialog preserves adjustments and undo history. Use **Home** to recover a curve moved out of view. Waterfall adds a separate offset after individual adjustments.
+
+To compare intensity scales, select the source curve and click **Match intensity to…**, then click the target curve. EXACT matches the peak-to-peak intensity ranges within the visible energy interval, including the target's scale. Vertical displacements and waterfall offsets are excluded. The source keeps its graphical baseline position and energy shift. Use **Esc** to cancel or **Undo** to reverse the match. This is a visual comparison tool.
+
 ### Waterfall controls
 
 - **Waterfall:** *(checkbox)*  
@@ -350,7 +362,7 @@ together with measured curves in the **Plotted Data** tab.
   together with metadata (element, edge, compound, resolution, comments, etc.).
 - **Load reference:** opens the **Experimental** tab. Expand an element, edge and compound as needed. Select spectra with Ctrl or Shift and click **Load selected**. The center panel previews all selected spectra on their original energy grids. Select one spectrum to see its details in the right panel. With multiple spectra selected, the right panel shows the selection count. **Full metadata** groups the spectrum properties and includes the original spectrum ID and HDF5 path. Hover over a property to see its stored HDF5 name and unrounded value.
 - **Delete reference:** deletes the selected experimental reference after confirmation.
-- **Literature:** use **Locate library…** to select a separately maintained literature HDF5 file. EXACT remembers its location. Review and accept its conditions of use for each application session. **Disclaimer** reopens the text.
+- **Literature:** EXACT checks the remembered manual path, `EXACT_LITERATURE_LIBRARY`, and on Windows `%ProgramData%\MAXIV-EXACT\literature_library.h5`, in that order. If a location is unavailable or incompatible, EXACT checks the next one. Use **Locate library…** to choose a file manually. Review and accept its conditions of use for each application session. **Disclaimer** reopens the text.
 - Literature spectra support exploratory interpretation and visual comparison. Consult original publications and verify spectra independently before drawing scientific conclusions. Literature curves can be plotted and included in graphical exports. EXACT excludes them from numerical CSV export and PCA transfer, and prevents saving them to the experimental library.
 - You can also open a recognized literature HDF5 file directly. EXACT asks for the same session acceptance before showing its contents. Right-click a spectrum group or its `y` dataset and choose **Load spectrum into Plotted Data**. The tree displays stored spectrum labels and retains the original IDs and paths in tooltips and **Attributes**.
 
@@ -360,7 +372,8 @@ together with measured curves in the **Plotted Data** tab.
  
 Opens a menu:
 
-- **Export CSV:** export eligible curves currently shown in Plotted Data. EXACT reports any literature curves it excludes. If the selection contains only literature curves, it creates no CSV.
+- **Export CSV → Displayed intensities:** export eligible curves with the visual scaling, displacements, and waterfall offsets you see in the plot.
+- **Export CSV → Original intensities:** export the original intensities as transferred to Plotted Data, including any earlier scientific processing. Both modes export the original photon-energy values, exclude literature references, and preserve the current plot.
     - Column headers are derived from the **Legend** mode in Plotted Data:
       - **Entry number** → headers are the entry numbers.
       - **User-defined** → headers are the user-assigned curve names.
@@ -374,7 +387,7 @@ PCA and related multivariate decomposition methods are used to identify the domi
 In XAS, these methods are useful for analyzing systematic spectral changes arising from variations in measurement geometry, temperature, pressure, or chemical state, such as metal oxidation-state (valence) evolution.
 While PCA components are not necessarily physical spectra by themselves, they provide a powerful starting point for understanding spectral trends and for guiding more chemically constrained methods such as NMF or MCR-ALS.
  
-The PCA button opens the **spectral decomposition** window (PCA / NMF / MCR-ALS / Anchors) and transfer the currently shown Plotted curves to this window.
+The PCA button opens the **spectral decomposition** window (PCA / NMF / MCR-ALS / Anchors) and transfers eligible visible curves. All transferred spectra must share the same original photon-energy grid. Visual energy shifts in Plotted Data do not change that grid.
 The transfer uses the same curve selection and naming rules as **Export CSV** (visible/checked curves, legend-based names).
 
 For a scientifically meaningful decomposition, the button is blocked unless:

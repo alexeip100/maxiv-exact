@@ -1,6 +1,7 @@
 """Read the experimental and external XAS reference library formats."""
 
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
@@ -107,11 +108,19 @@ class ReferenceEntry:
 class ReferenceLibrary:
     """A read-only handle to one library, with file-scoped record identities."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, validate_file=None):
         self.path = Path(path).resolve()
+        self._validate_file = validate_file
+
+    @contextmanager
+    def _open(self):
+        with h5py.File(self.path, "r") as file:
+            if self._validate_file is not None:
+                self._validate_file(file)
+            yield file
 
     def entries(self):
-        with h5py.File(self.path, "r") as file:
+        with self._open() as file:
             entries = []
             identifiers = set()
             for group in spectrum_groups(file, library_version(file)):
@@ -133,7 +142,7 @@ class ReferenceLibrary:
 
     def entry_at(self, group_path):
         group_path = "/" + group_path.lstrip("/")
-        with h5py.File(self.path, "r") as file:
+        with self._open() as file:
             version = library_version(file)
             if (not group_path.startswith("/spectra/")
                     or group_path.count("/") != (2 if version == LEGACY_VERSION else 5)):
@@ -145,7 +154,7 @@ class ReferenceLibrary:
                                   spectrum_title(metadata, group_path.rsplit("/", 1)[-1]), metadata)
 
     def energy(self, entry):
-        with h5py.File(self.path, "r") as file:
+        with self._open() as file:
             library_version(file)
             x, _ = spectrum_datasets(self._group(file, entry))
             return x[...]
@@ -155,7 +164,7 @@ class ReferenceLibrary:
 
     def load_many(self, entries):
         """Read selected array pairs with one read-only file open."""
-        with h5py.File(self.path, "r") as file:
+        with self._open() as file:
             library_version(file)
             arrays = []
             for entry in entries:
@@ -164,7 +173,7 @@ class ReferenceLibrary:
             return arrays
 
     def information(self):
-        with h5py.File(self.path, "r") as file:
+        with self._open() as file:
             version = library_version(file)
             documentation = {}
             group = file.get("documentation")

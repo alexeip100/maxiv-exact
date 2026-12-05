@@ -6,7 +6,7 @@ import re
 import numpy as np
 from .compat import trapezoid
 from .literature_library import is_literature_curve
-from PyQt6.QtWidgets import QFileDialog, QMessageBox, QDialog
+from PyQt6.QtWidgets import QFileDialog, QLabel, QMessageBox, QDialog
 from PyQt6.QtCore import Qt
 
 
@@ -57,7 +57,7 @@ class ExportMixin:
         if directory:
             self._last_csv_save_dir = directory
 
-    def _csv_save_dialog(self, title, default_dir="", default_filename=""):
+    def _csv_save_dialog(self, title, default_dir="", default_filename="", energy_shift_notice=None):
         """Non-fullscreen save dialog for CSV."""
         start_dir = self._csv_save_start_dir(default_dir)
         dlg = QFileDialog(self, title, start_dir)
@@ -66,6 +66,14 @@ class ExportMixin:
         dlg.setFileMode(QFileDialog.FileMode.AnyFile)
         dlg.setNameFilter("CSV Files (*.csv)")
         dlg.setDefaultSuffix("csv")
+        if energy_shift_notice is not None:
+            notice = QLabel("Visual energy shifts are not included in CSV export.", dlg)
+            notice.setWordWrap(True)
+            font = notice.font()
+            font.setBold(energy_shift_notice)
+            notice.setFont(font)
+            layout = dlg.layout()
+            layout.addWidget(notice, layout.rowCount(), 0, 1, layout.columnCount())
         dlg.resize(900, 600)
         dlg.setMinimumSize(700, 500)
         if default_filename:
@@ -91,7 +99,7 @@ class ExportMixin:
             return dlg.selectedFiles() or []
         return ""
 
-    def export_ascii_plotted(self):
+    def export_ascii_plotted(self, *, as_plotted=True):
         """Export visible curves from the Plotted Data panel to CSV.
 
         Column naming rules:
@@ -224,8 +232,14 @@ class ExportMixin:
             clean.append(base if n == 1 else f"{base}_{n}")
 
         lines = [self.plotted_lines[key] for key in visible_keys]
-        grids = [np.asarray(line.get_xdata(), dtype=float) for line in lines]
-        y_out = [np.asarray(line.get_ydata(), dtype=float) for line in lines]
+        originals = getattr(self, "original_line_data", {})
+        if not as_plotted and any(key not in originals for key in visible_keys):
+            QMessageBox.warning(self, "Export Not Possible", "Original data are unavailable for one or more curves.")
+            return
+        grids = [np.asarray(originals[key][0] if key in originals else line.get_xdata(), dtype=float)
+                 for key, line in zip(visible_keys, lines, strict=True)]
+        y_out = [np.asarray(line.get_ydata() if as_plotted else originals[key][1], dtype=float)
+                 for key, line in zip(visible_keys, lines, strict=True)]
         if any(x.ndim != 1 or x.shape != y.shape or not x.size for x, y in zip(grids, y_out)):
             QMessageBox.warning(self, "Export Not Possible", "Each curve needs paired energy and intensity values.")
             return
@@ -286,7 +300,9 @@ class ExportMixin:
             any_file = None
         default_dir = os.path.dirname(any_file) if any_file else ""
 
-        file_path = self._csv_save_dialog("Export CSV", default_dir, "")
+        controller = getattr(self, "curve_manipulation", None)
+        shifted = bool(controller and any(controller.has_energy_shift(line) for line in lines))
+        file_path = self._csv_save_dialog("Export CSV", default_dir, "", shifted)
         if not file_path:
             return
 
@@ -294,14 +310,8 @@ class ExportMixin:
             with open(file_path, "w", newline="", encoding="utf-8" if differences else None) as f:
                 writer = csv.writer(f)
                 writer.writerow(header_row)
-                energy_precision = ".17g" if align or len(lines) == 1 or differences or any(
-                    metadata.get(key, {}).get("energy_shift", 0) for key in visible_keys
-                ) else ".6g"
-                intensity_precision = ".17g" if align or len(lines) == 1 or differences else ".6g"
                 for i in range(len(x_out)):
-                    row = [format(x_out[i], energy_precision)] + [
-                        format(col[i], intensity_precision) for col in y_out
-                    ]
+                    row = [format(x_out[i], ".17g")] + [format(col[i], ".17g") for col in y_out]
                     writer.writerow(row)
         except Exception as ex:
             QMessageBox.critical(self, "Export Error", f"Failed to write CSV:\n{ex}")
@@ -474,7 +484,9 @@ class ExportMixin:
 
         # Rescale and redraw
         try:
-            if hasattr(self, "rescale_plotted_axes"):
+            if hasattr(self, "recompute_waterfall_layout"):
+                self.recompute_waterfall_layout()
+            elif hasattr(self, "rescale_plotted_axes"):
                 self.rescale_plotted_axes()
             else:
                 self.plotted_ax.relim()
