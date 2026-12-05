@@ -13,9 +13,9 @@ Starting with the **2.5 series**, the same software continues under the **EXACT*
 - **Analyze fluorescence detector maps.** Inspect emission spectra, select emission regions to extract excitation spectra, or fit emission peaks across a scan. Review fitted, residual, and component maps, then send the extracted spectra to Processed Data.
 - **Fit NEXAFS series and follow trends.** Fit Gaussian resonances and ionization steps across consistently processed spectra. Compare fitted parameters and peak area ratios, inspect residuals, and save or export the analysis.
 - **Explore spectral mixtures.** Use PCA to examine variation across a series, and NMF or MCR-ALS to estimate component spectra and their contributions.
-- **Visualize and export results.** Compare processed spectra as overlays or waterfall plots. Export individual spectra on their own energy grids or combine them in one CSV by aligning them within their shared energy range.
+- **Visualize and export results.** Compare spectra as overlays or waterfall plots. Adjust individual curves visually, match their intensity ranges, and export displayed or original intensities. Combined CSV export can align eligible curves within their shared photon-energy range.
 
-**Reference tools.** Save and reuse measured spectra in a personal library, open external HDF5 literature spectra with their stored metadata, and consult bundled atomic X-ray data or calculate compound mass attenuation coefficients. The external literature reference database is a work in progress and is not included.
+**Reference tools.** Save measured spectra in a personal library and browse them alongside optional literature references in **Load reference**. Preview spectra and inspect their metadata before loading them.
 
 **Experimental tool.** Self-absorption correction is available for evaluation and has yet to be validated for routine quantitative use.
 
@@ -25,7 +25,7 @@ EXACT currently focuses on **HDF5** files used for X-ray absorption spectroscopy
 
 ## Installation
 
-A dedicated **conda environment** is recommended. EXACT 2.7.1 targets **Python 3.14** and **PyQt6**.
+A dedicated **conda environment** is recommended. EXACT 2.7.2 targets **Python 3.14** and **PyQt6**.
 
 Create the environment once. The command below installs the important Qt/scientific dependencies explicitly, including **h5py** (required for HDF5 files):
 
@@ -48,11 +48,11 @@ Then choose **one** installation method.
 1. Open the EXACT repository on GitHub.
 2. Open **Releases** and choose the **Latest** release.
 3. Scroll to the **bottom of the release page** and expand **Assets** if necessary.
-4. Download the file ending in **`.whl`** (for example `maxiv_exact-2.7.1-py3-none-any.whl`).
+4. Download the file ending in **`.whl`** (for example `maxiv_exact-2.7.2-py3-none-any.whl`).
 5. Open a terminal in the folder containing the downloaded wheel and install it:
 
 ```bash
-pip install --no-deps maxiv_exact-2.7.1-py3-none-any.whl
+pip install --no-deps maxiv_exact-2.7.2-py3-none-any.whl
 ```
 
 ### From the source folder
@@ -135,7 +135,7 @@ The active profile can be reviewed and edited using **Setup channels**. This mak
 
 The separate **Reference** tab provides bundled Henke/CXRO and Chantler/XrayDB atomic data and can calculate Chantler-based compound mass attenuation coefficients from chemical formulas. This built-in database is separate from the user-maintained **reference spectrum library**, where processed experimental spectra can be saved and loaded again for comparison. For more advanced analysis, selected spectra can be sent to the decomposition tools, where **PCA**, **NMF**, and **MCR-ALS** can be used to explore spectral components and mixtures.
 
-EXACT can also open external HDF5 literature spectra with their stored metadata. The literature reference database is a work in progress and is not included in this release.
+The optional literature XAS library is independently maintained and is not distributed with EXACT. See [Literature reference library deployment](#literature-reference-library-deployment) for setup and discovery.
 
 ## Testing
 

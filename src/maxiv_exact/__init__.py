@@ -4,5 +4,5 @@ Keep version/date here as the single source of truth.
 UI code should read from these constants to avoid drift.
 """
 
-__version__ = "2.7.1"
-__date__ = "2026-11-23"
+__version__ = "2.7.2"
+__date__ = "2026-12-05"

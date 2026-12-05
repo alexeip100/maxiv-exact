@@ -1,3 +1,17 @@
+## [2.7.2] – 2026-12-05
+
+### Added
+- **Unified XAS reference browser.** Browse personal experimental and optional literature references by element and edge, preview one or more spectra, and inspect metadata before loading. Experimental references persist across upgrades, and existing flat-format libraries remain usable.
+- **Interactive curve manipulation in Plotted Data.** Move and scale individual curves by dragging or entering numerical values. Match a curve's intensity range to another curve in the visible energy window, undo adjustments, or reset one or all curves. The legend identifies the visual energy shift for each shifted curve.
+
+### Changed
+- CSV export offers **Displayed intensities** and **Original intensities**. Visual energy shifts leave the photon-energy coordinates used for export intact.
+- Literature overlays are available for exploratory visual comparison and graphical export after accepting the library's conditions of use. EXACT excludes literature spectra from numerical CSV export, PCA transfer, and the personal experimental library. The literature library is optional, independently maintained, and not distributed with EXACT.
+
+### Fixed
+- PCA transfer checks each spectrum's original photon-energy grid and blocks incompatible grids before decomposition.
+- The experimental library validates files before editing and leaves incompatible files intact.
+
 ## [2.7.1] – 2026-11-23
 
 ### Added

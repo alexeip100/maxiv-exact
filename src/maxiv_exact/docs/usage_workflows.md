@@ -228,7 +228,7 @@ Group BG puts the spectra on a common area scale, so the fitted areas describe *
 # Compose, compare, and export
 
 ## Prepare a publication-style plot (Plotted Data)
-Processed Data is where you *compute*; Plotted Data is where you *compose*.
+Use **Plotted Data** to compare measured and reference spectra, examine features, and prepare figures. Use **Processed Data** to calibrate, subtract backgrounds, or normalize spectra for analysis.
 
 In Plotted Data you can treat curves like figure elements:
 - choose naming via **Legend**,
@@ -253,22 +253,34 @@ A typical “figure-making” rhythm:
 
 ---
 
+## Adjust and match curves visually
+
+Choose one of the two blue manipulation buttons on the **Plotted Data** toolbar and click a visible curve. Drag it on the plot or enter a value in the floating dialog and click **Apply**. See **What is what? → Curve manipulation** for mouse shortcuts and reset controls.
+
+### Match intensity to…
+
+An area-normalized reference may look almost flat next to a measured spectrum on a different intensity scale. To compare shapes near a resonance:
+
+1. Zoom to the energy interval of interest, then activate curve manipulation and click the curve to adjust.
+2. Click **Match intensity to…**, then click a different visible curve as the target.
+3. Fine-tune the result with the mouse or numerical controls. Use **Esc** or **Cancel matching** before choosing a target, or **Undo** after a match.
+
+The target stays as displayed. EXACT adjusts the source scale by comparing peak-to-peak ranges in the visible energy interval, including the target's current scale. Each curve needs at least two finite points and a positive intensity range there. Vertical displacements and Waterfall offsets do not enter the calculation. This is a visual comparison. Use scientific normalization in **Processed Data** when preparing data for analysis.
+
 ## Export plotted curves to CSV (Export/Import → Export CSV)
-Exporting from Plotted Data saves eligible visible curves in one CSV. EXACT reports any literature reference curves it excludes. If only literature curves are visible, no CSV is created.
 
-Before you export, decide how you want the columns to be named:
-- **User-defined** legend → your custom names become headers.
-- **Entry number** legend → entry numbers become headers.
-- **None** → export is blocked (there is no naming scheme).
+Show the curves you want to export and set **Legend** to **User-defined** or **Entry number**. Then choose the intensity mode:
 
-Then:
-1) Choose **Export/Import → Export CSV → Displayed intensities** to include the visible scale, displacement, and waterfall offsets. Choose **Original intensities** to export the original transferred intensities. Both choices preserve the current plot and use the original photon-energy grids.
-2) If prompted, confirm **Align to a common energy grid**. The CSV uses the first visible curve's energy points within the shared range and linearly interpolates the other curves onto them. Choose **Cancel** to keep the original grids by exporting one visible curve at a time.
-3) Choose where to save.
+| Visual adjustment | Displayed intensities | Original intensities |
+|---|---|---|
+| Individual intensity scaling | Included | Excluded |
+| Individual vertical displacement | Included | Excluded |
+| Waterfall offsets | Included | Excluded |
+| Visual energy shift | Excluded | Excluded |
 
-**Controls used (What is what?):** *Export/Import*, *Legend*
+**Original intensities** retains scientific processing done before transfer to Plotted Data. Both modes start from the original photon-energy coordinates and leave the plot unchanged. Literature references are excluded from both modes. EXACT reports their exclusion and creates no CSV if only literature references are visible.
 
----
+If the eligible curves have different grids, **Align to a common energy grid** asks for confirmation. EXACT uses the first eligible visible curve's points in the shared energy range and linearly interpolates the other curves there without extrapolation. Cancel and export one visible curve at a time to keep each native grid. A combined export needs at least two usable points.
 
 ## Import CSV into Plotted Data
 Import is the mirror of export: it lets you bring curves back in, or overlay external curves for comparison.
@@ -283,27 +295,28 @@ The curves appear in the plotted list and on the plot, ready for styling and exp
 ---
 
 ## Use reference spectra (Load reference)
-Use reference spectra to compare your data with an experimental standard, a previously saved measurement, or an exploratory literature spectrum.
 
-### Save one of your curves as a reference
-1. First send the processed curve to **Plotted Data**.
-2. In the plotted-curve list, use the **bookmark / add-to-library** control for that curve.
-3. Fill in useful metadata such as element, edge, compound, resolution, and comments. Good metadata matters later when the library grows.
-4. Confirm to store the spectrum in the local reference library.
+Compare your measurement with known compounds to identify characteristic features and explore possible chemical states. Literature overlays can help you choose papers or decide which standards to measure while you still have beamtime. Check provenance and the source publication before drawing conclusions. Calibration, resolution, normalization, geometry, and sample conditions can change the comparison. Confirm assignments with independent measurements or other evidence.
 
-### Load references for comparison
-1. Click **Load reference** in Plotted Data. **Experimental** opens first.
-2. For literature spectra, open **Literature** and accept the conditions of use for this session. If automatic discovery finds no compatible file, choose **Locate library…**. EXACT remembers a successful manual selection.
-3. Expand the tree by element and edge. Select one spectrum to inspect its details or expand **Full metadata** to see its complete record.
-4. Select spectra with Ctrl or Shift to overlay them in the preview. Click **Load selected** to add them to Plotted Data, where you can style or reorder them alongside measured curves. Graphical export includes the visual overlay. CSV export excludes literature curves.
-5. To remove an experimental entry permanently, select it and click **Delete reference** in the **Experimental** tab.
+1. Choose **Plotted Data → Load reference**. **Experimental** opens first. Switch to **Literature** for the independently maintained collection. EXACT looks for a configured library automatically. If none is available, choose **Locate library…**. EXACT remembers a successful manual selection.
+2. Accept the literature library's conditions of use before browsing it in the current session. **Disclaimer** reopens the terms. The README describes shared installations and deployment paths.
+3. Expand an element and absorption edge, then a compound if shown. Click a spectrum to preview it in the center. Use **Ctrl** to select individual entries or **Shift** to select a range and overlay them in the preview.
+4. Select one spectrum to see essential metadata and any available publication link on the right. Expand **Full metadata** for the stored properties, spectrum ID, and HDF5 path. With multiple spectra selected, the right panel shows the selection count.
+5. Click **Load selected** to add the spectra to Plotted Data with their stored labels.
 
-A reference overlay is an aid to comparison, not an automatic chemical-state assignment. Differences in energy calibration, resolution, normalization, geometry, and sample conditions can all matter.
+<img src="../../assets/help-reference-browser.png" width="780" style="max-width:100%;height:auto" alt="Experimental reference browser with the element and edge tree on the left, spectrum preview in the center, and essential metadata on the right.">
 
-**Controls used (What is what?):** *Plotted curve list*, *bookmark / add-to-library*, *Load reference*
+### Save, delete, or back up an experimental reference
+
+Use the bookmark button in the plotted curve list to save an eligible measurement with its metadata. To remove an entry, select it in **Experimental**, click **Delete reference**, and confirm.
+
+The bundled library seeds a writable personal `library.h5` in EXACT's application data folder on first use. Your personal copy takes precedence and persists across upgrades. Back it up before exchanging files. If you customized an older package-local copy, back it up before upgrading. EXACT can use compatible flat libraries directly. See the README's **Experimental reference library** section for restoration and verified copy-based migration.
+
+### Inspect a recognized literature HDF5 file directly
+
+Open it through the HDF5 file dialog. The same session acceptance and usage restrictions apply. In **HDF5 Structure**, check a spectrum's `y` dataset for Raw Data inspection, or right-click its group or `y` dataset and choose **Load spectrum into Plotted Data**. Use **Attributes** and the stored IDs and paths to trace the source. Literature spectra support exploratory comparison. For quantitative reuse, seek independently validated data and follow the source terms.
 
 ---
-
 
 # Inspect built-in X-ray reference data
 
@@ -340,11 +353,11 @@ The decomposition window helps you answer questions like:
 - “Can I explain the series as mixtures of a few endmembers?”
 
 **How to get there smoothly:**
-1) In **Processed Data**, make curves comparable (often you’ll end up with post **Normalize = Area**).  
+1) In **Processed Data**, make curves comparable and set post **Normalize = Area** for transfer.
 2) Click **Pass** to move them into **Plotted Data**.  
 3) Make sure **Waterfall** is OFF (waterfall is for visualization, not analysis).  
 4) Make sure **Legend** is not **None** so the spectra have names.  
-5) Make sure the visible spectra share the same original photon-energy grid, then click **PCA**. Visual energy shifts do not make different grids compatible.
+5) Make sure all eligible visible spectra share identical original photon-energy points in the same order, then click **PCA**. EXACT excludes literature curves and uses the original intensities sent to Plotted Data. Visual adjustments do not change grid compatibility.
 
 If requirements are met, curves are sent into the decomposition window where you can run PCA/NMF/MCR‑ALS. Use **Help inside the decomposition window** for method-specific guidance, parameters, diagnostics, and interpretation.
 

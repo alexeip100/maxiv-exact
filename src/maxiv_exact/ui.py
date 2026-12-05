@@ -1800,7 +1800,7 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
 
             if bad_area:
                 QMessageBox.warning(self, "PCA Transfer Blocked",
-                                    "Cannot send curves to PCA: all selected curves must be BG-subtracted and Area-normalized.\n"
+                                    "Cannot send curves to PCA: all selected curves must use Area post-normalization.\n"
                                     "Please ensure post-normalization is set to 'Area' before plotting/passing curves.")
                 return
 

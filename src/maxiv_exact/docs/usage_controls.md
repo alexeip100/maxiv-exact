@@ -2,6 +2,7 @@
 MAX IV EXACT is a GUI tool for inspecting, processing, comparing, and decomposing **1D X-ray absorption spectra** stored in HDF5 files. It also supports **fluorescence-detector map analysis** and viewing individual numeric 1D datasets elsewhere in HDF5 files. It is developed around FlexPES/MAX IV data, with configurable channel profiles for other compatible HDF5 naming conventions.
 
 You can use it to:
+
 - browse HDF5 content safely (tree items are **lazy-loaded** as you expand them),
 - quickly visualize groups of spectra corresponding to a specific detection mode (TEY/PEY/TFY/PFY), or groups of other recorded 1d data,
 - apply common processing steps (optional **I₀ normalization**, **background subtraction**, and **post-normalization**),
@@ -31,8 +32,8 @@ If this is your first session, you do not need to understand every control befor
 Some controls change the numerical curve sent onward; others only change how it is shown.
 
 - **Changes the processed data:** I₀ normalization, background subtraction, post-normalization, summation, Group BG / Match pre-edge.
-- **Mainly changes presentation:** legend style, curve order, line/marker style, annotation, grid, and waterfall offsets.
-- **Waterfall is display-only**, which is why it must be OFF before transferring spectra to decomposition.
+- **Changes the display:** curve manipulation, Waterfall, legend style, curve order, line and marker style, annotation, and grid.
+- Turn **Waterfall** off before PCA transfer. PCA uses the original arrays received by Plotted Data.
 
 When in doubt, use **How to?** for a workflow explanation and **What is what?** for the meaning of an individual control.
 
@@ -220,8 +221,6 @@ Dropdown enabled only when **Normalize by I₀?** is checked.
 
 Candidates come from the channel mapping profile.
 
-References with a recognized photon-energy axis in eV also appear in **Processed Data**. Check their `y` dataset, then use the existing calibration, subtraction, summation, **Pass**, and **Export** controls. To start with stored intensities, choose **None** for background and leave **Normalize by I₀?** and **Subtract BG** unchecked. Literature spectra may already have background subtraction and area normalization applied. Inspect their metadata before choosing further processing.
-
 #### **Spectra**
 Choose **Sum spectra…**, **Calibrate E…**, or **Subtract spectra…**. Each action uses only the spectra currently drawn in **Processed Data**.
 
@@ -349,7 +348,7 @@ Post-normalization scaling (enabled/disabled depending on mode).
 ---
 
 ## Plotted Data tab
-Purpose: figure-like plotting and exporting.
+Compare measured and reference spectra, explore spectral features and possible assignments, and prepare figures and data exports. Scientific processing takes place in **Processed Data**.
 
 ### Plotted curve list (tree on the right)
 Here you can manage which curves are shown and how they look. Each row corresponds to one curve currently loaded into Plotted Data.
@@ -363,7 +362,7 @@ Here you can manage which curves are shown and how they look. Each row correspon
 -- line style (solid / dashed / markers, depending on the control),
 -- line width / marker size (depending on the control).
 - Remove a curve from the plotted set (delete/remove control on the row).
-- Add a curve to the reference library using the bookmark/add-to-library control (available on each curve row).
+- Bookmark an eligible measured curve in the [personal experimental library](#xas-reference-libraries-load-reference). Loaded references cannot be bookmarked again.
 
 #### Selection behavior
 
@@ -393,44 +392,51 @@ Checkbox: **Annotation**
 - right-click to edit text/style,
 - drag to reposition.
 
-### Bottom row controls
+### Curve manipulation
 
-#### Curve manipulation
+Use the blue toolbar buttons to adjust individual curves for visual comparison. Hovering highlights a nearby curve temporarily. Click it to keep it active for mouse and numerical adjustments, or click empty plot space to clear the selection.
 
-Use the two blue arrow buttons on the Plotted Data toolbar. In **Vertical curve manipulation**, left-drag a curve to displace it and right-drag to scale its intensity. In **Horizontal curve manipulation**, left-drag to shift its photon energy visually. The curve’s legend entry shows its live signed shift to 0.01 eV and appears in graphical exports when the legend is visible. Enter all three parameters directly in the same floating dialog and click **Apply**. Scaling pivots around the 5th percentile of the curve's original finite intensities. This is a graphical anchor.
+| Toolbar mode | Mouse action | Result |
+|---|---|---|
+| <img src="../../assets/help-curve-vertical.png" width="18" height="18" alt=""> **Vertical curve manipulation** | Left drag | Shift up or down |
+| **Vertical curve manipulation** | Right drag up or down | Expand or compress intensity |
+| <img src="../../assets/help-curve-horizontal.png" width="18" height="18" alt=""> **Horizontal curve manipulation** | Left drag | Shift along the photon-energy axis |
 
-Click a curve to keep it highlighted as active. Click empty plot space to clear the selection. **Match intensity to…** lets you click another visible curve as a target. EXACT matches the peak-to-peak intensity ranges in the current energy window and changes only the source scale. Press **Esc** or **Cancel matching** to leave both curves as they were.
+The floating **Curve manipulation** dialog shows the active curve's **Scaling factor**, **Vertical displacement**, and **Visual energy shift (eV)**. Dragging updates these fields. Enter values and click **Apply** for a precise adjustment. Vertical scaling doubles for every 100 pixels dragged upward and halves for every 100 pixels downward. It pivots around the fifth percentile of the original finite intensities, a graphical anchor that carries no scientific background estimate.
 
-Use **Undo**, **Reset curve**, or **Reset all** for individual adjustments. The resets are undoable. **Ctrl+Z** works while the mode is active. Text fields keep their own text-editing undo. Waterfall remains independent. Dragging leaves both axes fixed, and **Home** fits the displayed curves.
+| Control | Effect |
+|---|---|
+| **Undo** or **Ctrl+Z** | Reverse the latest adjustment or reset. A numerical field keeps its own text undo. |
+| **Reset curve** | Restore the active curve's scale, displacement, and visual energy shift. |
+| **Reset all** | Restore individual adjustments for all curves. |
 
-#### Waterfall
+These controls preserve the underlying arrays, curve styles, and Waterfall settings. Closing the dialog preserves adjustments and undo history for curves still in the plot. **Home** fits the displayed curves, including curves moved outside the current view.
+
+The signed visual energy shift appears on the affected curve's legend entry to **0.01 eV** and disappears when it rounds to zero. Graphical exports show it when the legend is visible. CSV export and PCA use the original photon energies. Use **Processed Data → Spectra → Calibrate E…** to change the energy scale used for scientific processing. For **Match intensity to…**, see **How to? → Adjust and match curves visually**.
+
+### Waterfall and grid
 Checkbox + slider/spinbox (enabled only when Waterfall is enabled).  
-Applies a uniform vertical offset to separate many curves visually.
+Applies a uniform vertical offset to separate visible curves in list order. Turning it off removes the Waterfall offsets. Individual curve adjustments remain active.
 Changing the offset or toggling Waterfall keeps the current energy range and rescales the intensity axis. Use **Home** to see the full energy range with the current offsets.
 
-#### Grid
-Dropdown: `None / Coarse / Fine / Finest`
+**Grid** dropdown: `None / Coarse / Fine / Finest`
 
-#### Load reference
-Button: **Load reference**
-Opens the hierarchical reference browser on the **Experimental** tab. Select spectra and choose **Load selected**. **Delete reference** is available for an experimental entry. The **Literature** tab checks the saved path, the `EXACT_LITERATURE_LIBRARY` path, and the shared Windows ProgramData location. **Locate library…** selects the external HDF5 file manually, and **Disclaimer** reopens the conditions of use.
+### XAS reference libraries (Load reference)
 
-#### Export/Import
-Button opens a menu:
-- **Export CSV → Displayed intensities** includes individual scale, displacement, and waterfall offsets.
-- **Export CSV → Original intensities** uses the arrays transferred to Plotted Data. Both options use original photon energies.
-- **Import CSV** loads curves into Plotted Data.
+**Plotted Data → Load reference** opens the spectrum libraries. The separate [X-ray Reference](#x-ray-reference) tab provides atomic scattering and attenuation data.
 
-Export naming depends on Legend mode:
-- **Entry number** → headers are entry numbers (requires entry ids)
-- **User-defined** → headers are custom names; placeholder `<select curve name>` is not allowed
-- **None** → export is blocked
+| | Experimental | Literature |
+|---|---|---|
+| Source and access | Bundled seed plus your saved measurements in a writable personal copy. | Optional, independently maintained HDF5 library opened read-only. Distributed separately from EXACT. |
+| Typical use | Reuse measured standards and compare experiments. Eligible spectra can be exported numerically or sent to PCA. | Explore spectral features and possible chemical states. Overlay and export figures. EXACT excludes these spectra from CSV and PCA and blocks bookmarking them in the personal library. |
 
-CSV export excludes literature reference curves. If eligible curves use different energy grids, **Align to a common energy grid** asks before writing one energy column. EXACT uses the first eligible curve in the Plotted Data list as the grid and linearly interpolates the other curves within the shared energy range. If fewer than two usable points remain, export the curves individually by making one at a time visible.
+Loaded references use their stored labels by default. See **How to? → Use reference spectra (Load reference)** for selection, previews, metadata, session acceptance, and personal library management.
 
-**See also (How to):** *Export plotted curves to CSV (Export/Import → Export CSV)*
+### Export/Import
 
-#### PCA (decomposition window)
+**Export CSV** saves eligible visible curves using **Displayed intensities** or **Original intensities**. **Import CSV** adds curves from an existing CSV. The legend supplies column names. **Entry number** requires resolvable identifiers, **User-defined** requires assigned names, and **None** blocks export. See **How to? → Export plotted curves to CSV** for exactly which adjustments are included and how to align different energy grids.
+
+### PCA (decomposition window)
 Button: **PCA**
 
 This opens the **decomposition window** and (optionally) sends curves from Plotted Data to it. Although the button is labelled **PCA**, the window contains the broader PCA/NMF/MCR-ALS and anchor-based decomposition workflow.
@@ -438,7 +444,7 @@ This opens the **decomposition window** and (optionally) sends curves from Plott
 ##### Role in the workflow
 Use these tools when you have a series of comparable spectra and want to examine dominant variations, estimate the number of significant components, or model the series using non-negative or constrained components. Detailed guidance on PCA, NMF, MCR-ALS, anchors, constraints, diagnostics, and interpretation is available from **Help inside the decomposition window**.
 
-All transferred spectra must share the same original photon-energy grid. Visual energy shifts do not change grid compatibility.
+All transferred spectra must share identical original photon-energy values in the same order. Transfer uses the original intensities received by Plotted Data, so visual shifts, displacement, and scaling cannot change the analysis inputs.
 
 ##### What happens when you click PCA
 - Eligible visible curves are transferred to the decomposition window. Literature reference curves are excluded.
@@ -446,13 +452,13 @@ All transferred spectra must share the same original photon-energy grid. Visual 
 
 ##### Requirements enforced by the app (transfer from Plotted Data)
 The transfer is blocked unless:
-- **Waterfall** is OFF (waterfall changes y-values and is for visualization only),
+- **Waterfall** is OFF (individual visual adjustments may still be active),
 - post **Normalize** is **Area** for all selected curves (ensures comparability),
 - **Legend** is not **None** and curve names are resolvable (needed to label spectra in the decomposition window).
 
 **See also (How to):** *Send curves to PCA / decomposition window*
 
-#### Clear Plotted
+### Clear Plotted
 Removes all curves from Plotted Data without changing Raw/Processed selections.
 
 
