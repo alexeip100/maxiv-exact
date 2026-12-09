@@ -22,8 +22,9 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QListWidgetItem, QMessageBox
 
 from ..data import lookup_energy
+from ..reference_library import spectrum_title
 from ..hdf5_curve_type import (
-    is_derived_spectrum_path, is_measurement_path, is_processed_xas_path,
+    experimental_reference_version, is_derived_spectrum_path, is_measurement_path, is_processed_xas_path,
     is_plottable_dtype, paired_raw_axis, raw_curve_axis,
 )
 from .. import processing
@@ -757,8 +758,9 @@ class RawPlotMixin:
         ax.clear()
         axis_labels = []
         pair_names = {}
-        curves = {**getattr(self, "plot_data", {}), **getattr(self, "_literature_raw_data", {})}
-        for combined_label, y_data in curves.items():
+        self._raw_reference_ranges = {}
+        literature_curves = getattr(self, "_literature_raw_data", {})
+        for combined_label, y_data in self._raw_curve_data().items():
             try:
                 parts = str(combined_label).split("##", 1)
                 if len(parts) != 2:
@@ -785,13 +787,23 @@ class RawPlotMixin:
                 axis_label = "Photon energy (eV)" if is_measurement_path(hdf5_path) else "Data index"
                 if paired_candidate:
                     try:
-                        self._direct_literature_terms(abs_path)
+                        terms = self._direct_literature_terms(abs_path)
                         with self._open_h5_read(abs_path) as file:
                             pair = paired_raw_axis(file, hdf5_path, y_arr.size)
+                            reference = hdf5_path.lstrip("/").startswith("spectra/") and (
+                                terms or experimental_reference_version(file)
+                            )
+                            if pair is not None and reference:
+                                group = file[hdf5_path].parent
+                                if pair[2] == group.name:
+                                    pair = (*pair[:2], spectrum_title(group.attrs, "Reference spectrum"))
                         if pair is not None:
                             x_data, axis_label, pair_names[combined_label] = pair
+                            if reference:
+                                start, end = sorted((float(x_data[0]), float(x_data[-1])))
+                                self._raw_reference_ranges[combined_label] = start, end, axis_label
                     except (OSError, KeyError, RuntimeError, ValueError):
-                        if combined_label in getattr(self, "_literature_raw_data", {}):
+                        if combined_label in literature_curves:
                             continue
                 if not visible:
                     continue

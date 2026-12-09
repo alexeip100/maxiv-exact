@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
     QApplication,
 )
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtGui import QTextDocument, QKeySequence, QFont, QShortcut
 
 from ..widgets.help_browser import HelpBrowser
@@ -772,25 +772,22 @@ class CorePlottingMixin:
             dlg.activateWindow()
         except Exception:
             pass
-    def clear_all_except_plotted(self):
+    def _clear_raw_selection(self):
         if hasattr(self, "tree"):
-            for i in range(self.tree.topLevelItemCount()):
-                self.recursive_uncheck(self.tree.topLevelItem(i), 1)
-        if hasattr(self, "raw_tree"):
-            for i in range(self.raw_tree.topLevelItemCount()):
-                self.recursive_uncheck(self.raw_tree.topLevelItem(i), 0)
-
-        self.raw_tree_reset = False
+            with QSignalBlocker(self.tree):
+                for i in range(self.tree.topLevelItemCount()):
+                    self.recursive_uncheck(self.tree.topLevelItem(i), 0)
+        self.plot_data.clear()
+        getattr(self, "_literature_raw_data", {}).clear()
         self.raw_visibility.clear()
+        getattr(self, "_raw_key_sources", {}).clear()
         self.region_states.clear()
         self.proc_region_states.clear()
-        self.plot_data.clear()
+        self.raw_tree_reset = False
+
+    def clear_all_except_plotted(self):
+        self._clear_raw_selection()
         self._clear_difference_snapshots()
-        try:
-            if hasattr(self, "_raw_key_sources"):
-                self._raw_key_sources.clear()
-        except Exception:
-            pass
         self.energy_cache.clear()
         self.cb_all_tey.setChecked(False)
         self.cb_all_pey.setChecked(False)
@@ -829,18 +826,13 @@ class CorePlottingMixin:
         self.raw_tree.repaint()
 
     def clear_all(self):
-        if hasattr(self, "tree"):
-            for i in range(self.tree.topLevelItemCount()):
-                self.recursive_uncheck(self.tree.topLevelItem(i), 1)
-        self.plot_data.clear()
+        self._clear_raw_selection()
         self._clear_difference_snapshots()
         self.energy_cache.clear()
         self.cb_all_tey.setChecked(False)
         self.cb_all_pey.setChecked(False)
         self.cb_all_tfy.setChecked(False)
         self.cb_all_pfy.setChecked(False)
-        self.region_states.clear()
-        self.proc_region_states.clear()
         self.update_plot_raw()
         self.update_plot_processed()
         self.combo_bg.setCurrentIndex(0)

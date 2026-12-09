@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import numpy as np
 
+from matplotlib.colors import to_hex
+
 from .utils.sorting import parse_entry_number
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import QSignalBlocker, Qt, QTimer
 from PyQt6.QtGui import QPixmap, QColor, QIcon
-from PyQt6.QtWidgets import QTreeWidgetItem
+from PyQt6.QtWidgets import QColorDialog, QStyle, QStyleOptionViewItem, QTreeWidgetItem, QTreeWidgetItemIterator
 
 
 def _qcolor_from_curve_color(color):
@@ -53,13 +55,67 @@ def _qcolor_from_curve_color(color):
         return QColor()
 
 
+def _set_curve_swatch(item, color):
+    if color.isValid():
+        pixmap = QPixmap(16, 16)
+        pixmap.fill(color)
+        item.setIcon(0, QIcon(pixmap))
+
+
 class TreeViewMixin:
     """Mixin for managing the Raw/Processed curve QTreeWidgets."""
+
+    def _curve_tree_color(self, key, ax):
+        color = self.get_line_color_for_key(key, ax)
+        if color is None:
+            color = getattr(self, "_curve_color_map", {}).get(key)
+        qcolor = _qcolor_from_curve_color(color)
+        if not qcolor.isValid() and color is not None:
+            try:
+                return QColor(to_hex(color))
+            except ValueError:
+                pass
+        return qcolor
+
+    def _curve_tree_double_click(self, tree, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return False
+        pos = event.position().toPoint()
+        item = tree.itemAt(pos)
+        if item is None or item.parent() is None:
+            return False
+        key = item.data(0, Qt.ItemDataRole.UserRole)
+        if not isinstance(key, str) or not key:
+            return False
+
+        option = QStyleOptionViewItem()
+        option.initFrom(tree)
+        option.rect = tree.visualItemRect(item)
+        option.features = QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator
+        checkbox = tree.style().subElementRect(QStyle.SubElement.SE_ItemViewItemCheckIndicator, option, tree)
+        if checkbox.contains(pos):
+            return False
+
+        ax = self.raw_ax if tree is self.raw_tree else self.proc_ax
+        initial = self._curve_tree_color(key, ax)
+        if not initial.isValid():
+            initial = QColor(to_hex("C0"))
+        color = QColorDialog.getColor(initial, self, "Choose curve color")
+        if color.isValid():
+            self._set_raw_processed_curve_color(key, color.name())
+            for curve_tree in (self.raw_tree, self.proc_tree):
+                with QSignalBlocker(curve_tree):
+                    rows = QTreeWidgetItemIterator(curve_tree)
+                    while row := rows.value():
+                        if row.data(0, Qt.ItemDataRole.UserRole) == key:
+                            _set_curve_swatch(row, color)
+                        rows += 1
+        return True
 
     def recursive_uncheck(self, item, col):
         if not item:
             return
-        if item.data(col, Qt.ItemDataRole.UserRole):
+        if item.checkState(col) != Qt.CheckState.Unchecked:
             item.setCheckState(col, Qt.CheckState.Unchecked)
         for i in range(item.childCount()):
             self.recursive_uncheck(item.child(i), col)
@@ -202,7 +258,7 @@ class TreeViewMixin:
         self.raw_tree.blockSignals(True)
         try:
             self.raw_tree.clear()
-            groups = self.group_datasets(include_sums=False)
+            groups = self.group_datasets(include_sums=False, raw_view=True)
             for idx, group in enumerate(groups):
                 region_id = f"region_{idx}"
                 region_state = getattr(self, "region_states", {}).get(region_id, Qt.CheckState.Checked)
@@ -231,17 +287,9 @@ class TreeViewMixin:
                     child_state = Qt.CheckState.Checked if getattr(self, "raw_visibility", {}).get(key, True) else Qt.CheckState.Unchecked
                     child.setCheckState(0, child_state)
                     child.setData(0, Qt.ItemDataRole.UserRole, key)
-                    color = None
-                    try:
-                        color = self.get_line_color_for_key(key, self.raw_ax)
-                    except Exception:
-                        pass
-                    if color is not None:
-                        qcolor = _qcolor_from_curve_color(color)
-                        if qcolor.isValid():
-                            pixmap = QPixmap(16, 16)
-                            pixmap.fill(qcolor)
-                            child.setIcon(0, QIcon(pixmap))
+                    if key in getattr(self, "_raw_reference_ranges", {}):
+                        child.setToolTip(0, f"{parts[0]}\nHDF5 path: /{parts[1].lstrip('/')}")
+                    _set_curve_swatch(child, self._curve_tree_color(key, self.raw_ax))
                     region_item.addChild(child)
                 self.raw_tree.addTopLevelItem(region_item)
                 region_item.setExpanded(True)
@@ -259,8 +307,9 @@ class TreeViewMixin:
             setattr(self, "raw_tree_reset", False)
 
     def raw_tree_item_changed(self, item, column):
-        if not hasattr(self, "raw_tree"):
+        if column != 0 or not hasattr(self, "raw_tree"):
             return
+        changed_keys = set()
         self.raw_tree.blockSignals(True)
         try:
             if item.parent() is None:
@@ -273,9 +322,11 @@ class TreeViewMixin:
                     child.setCheckState(0, state)
                     key = child.data(0, Qt.ItemDataRole.UserRole)
                     self.raw_visibility[key] = (state == Qt.CheckState.Checked)
+                    changed_keys.add(key)
             else:
                 key = item.data(0, Qt.ItemDataRole.UserRole)
                 self.raw_visibility[key] = (item.checkState(0) == Qt.CheckState.Checked)
+                changed_keys.add(key)
                 parent_item = item.parent()
                 child_count = parent_item.childCount()
                 checked_count = sum(parent_item.child(i).checkState(0) == Qt.CheckState.Checked for i in range(child_count))
@@ -287,6 +338,18 @@ class TreeViewMixin:
                     parent_item.setCheckState(0, Qt.CheckState.PartiallyChecked)
         finally:
             self.raw_tree.blockSignals(False)
+        reference_keys = changed_keys.intersection(getattr(self, "_raw_reference_ranges", {}))
+        if reference_keys:
+            # Mirror visibility without invoking the left tree's load/remove handler.
+            with QSignalBlocker(self.tree):
+                for left_item in self._iter_tree_items():
+                    payload = left_item.data(0, Qt.ItemDataRole.UserRole)
+                    if isinstance(payload, tuple) and len(payload) == 2:
+                        source, path = payload
+                        key = f"{source}##{self._normalize_hdf5_key(path)}"
+                        if key in reference_keys:
+                            state = Qt.CheckState.Checked if self.raw_visibility[key] else Qt.CheckState.Unchecked
+                            left_item.setCheckState(0, state)
         QTimer.singleShot(0, self.update_plot_raw)
 
     def update_proc_tree(self):
@@ -324,17 +387,7 @@ class TreeViewMixin:
                     child_state = Qt.CheckState.Checked if self.raw_visibility.get(key, True) else Qt.CheckState.Unchecked
                     child.setCheckState(0, child_state)
                     child.setData(0, Qt.ItemDataRole.UserRole, key)
-                    color = None
-                    try:
-                        color = self.get_line_color_for_key(key, self.proc_ax)
-                    except Exception:
-                        pass
-                    if color is not None:
-                        qcolor = _qcolor_from_curve_color(color)
-                        if qcolor.isValid():
-                            pixmap = QPixmap(16, 16)
-                            pixmap.fill(qcolor)
-                            child.setIcon(0, QIcon(pixmap))
+                    _set_curve_swatch(child, self._curve_tree_color(key, self.proc_ax))
                     region_item.addChild(child)
                 self.proc_tree.addTopLevelItem(region_item)
                 region_item.setExpanded(True)

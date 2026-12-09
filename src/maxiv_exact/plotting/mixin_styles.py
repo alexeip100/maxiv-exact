@@ -65,6 +65,19 @@ class StylesMixin:
             pass
         return chosen
 
+    def _set_raw_processed_curve_color(self, key, color):
+        """Apply one session color to both representations of a spectrum."""
+        self._ensure_curve_color_map()
+        self._curve_color_map[key] = color
+        for ax in (self.raw_ax, self.proc_ax):
+            changed = False
+            for line in ax.lines:
+                if getattr(line, "dataset_key", None) == key or getattr(line, "_spectrum_color_key", None) == key:
+                    line.set_color(color)
+                    changed = True
+            if changed:
+                ax.figure.canvas.draw_idle()
+
     def change_curve_color(self, key, new_color):
         # Persist user-picked colors across re-plotting (Raw/Processed).
         try:

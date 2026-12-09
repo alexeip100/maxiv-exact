@@ -206,7 +206,11 @@ class DataMixin:
             # Give up after retries
             raise last_error or e
 
-    def group_datasets(self, include_sums: bool = True):
+    def _raw_curve_data(self):
+        """Return the Raw view of selected data, including display-only literature."""
+        return {**self.plot_data, **getattr(self, "_literature_raw_data", {})}
+
+    def group_datasets(self, include_sums: bool = True, *, raw_view: bool = False):
         """Group currently loaded 1D datasets into energy "regions".
 
         Default behavior (fallback): regions are determined from the measured
@@ -363,7 +367,13 @@ class DataMixin:
 
         # Collect items as (key, region_start, region_end, label, unfinished_flag)
         items = []
-        for key, y_data in getattr(self, "plot_data", {}).items():
+        curves = self._raw_curve_data() if raw_view else getattr(self, "plot_data", {})
+        reference_ranges = getattr(self, "_raw_reference_ranges", {}) if raw_view else {}
+        literature_curves = getattr(self, "_literature_raw_data", {}) if raw_view else {}
+        for key, y_data in curves.items():
+            # Only group literature spectra whose stored axes passed the Raw plot's terms check.
+            if key in literature_curves and key not in reference_ranges:
+                continue
             try:
                 parts = str(key).split("##", 1)
                 if len(parts) != 2:
@@ -399,6 +409,12 @@ class DataMixin:
                     continue
                 y_arr = np.asarray(y_data).ravel()
                 if y_arr.size == 0:
+                    continue
+
+                if key in reference_ranges:
+                    start, end, axis_label = reference_ranges[key]
+                    units = "eV" if axis_label == "Photon energy (eV)" else axis_label
+                    items.append((key, start, end, f"({start:.3f}–{end:.3f} {units})", False))
                     continue
 
                 # Measured energy axis (prefers pcap_energy_av)

@@ -170,7 +170,7 @@ All three tabs use the same basic plot/sidebar layout. The vertical divider is d
 
 Raw Data shows measured spectra at their original photon energies. Applied energy corrections, sums, and differences are shown in **Processed Data**.
 
-To inspect a stored reference spectrum, open its HDF5 file and check the `y` dataset in **HDF5 Structure**. If its group contains a compatible one-dimensional `x` dataset, Raw Data uses those stored X values automatically. The curve list shows the stored title or the group path, with a file and group identifier added when titles match. The axis shows **Photon energy (eV)** for EXACT reference-library records or when the X units are marked as eV. A standalone dataset or an incompatible pair uses **Data index**.
+To inspect a stored reference spectrum, open its HDF5 file and check the `y` dataset in **HDF5 Structure**. If its group contains a compatible one-dimensional `x` dataset, Raw Data uses those stored X values automatically. The right-hand Raw Data curve list shows the stored label, with the file and group as a suffix when labels match. For reference spectra, either tree can control visibility. **Clear all** resets both trees and the plot. Open files remain available for reselection. The axis shows **Photon energy (eV)** for EXACT reference-library records or when the X units are marked as eV. A standalone dataset or an incompatible pair uses **Data index**.
 Purpose: select and inspect raw curves.
 
 ### Channel family selectors
@@ -193,6 +193,8 @@ When enabled, changing the dropdown switches the active channel selection across
 **When to use:** you want something else (I₀, energy, an encoder value, etc) across many entries.
 
 ### Raw curve tree (right side)
+
+Double-click a curve name to choose its color. The color follows the spectrum between Raw Data and Processed Data for the current session, even if you hide it or clear the selection.
 The right-hand tree groups loaded raw curves by energy region. Use the individual or region checkboxes for selective visibility, or use **Check all / Uncheck all** below the tree to toggle the complete Raw selection in one action.
 
 ### Raw plot
@@ -323,6 +325,8 @@ Exports processed data to CSV. Works for individual curves, not a group. Group C
 **See also (How to):** *Make a single clean processed curve* and *Sum curves*
 
 ### Processed curve tree (right side)
+
+Double-click a curve name to choose its shared Raw Data and Processed Data color.
 The right-hand tree controls which processed curves are visible. **Check all / Uncheck all** below the tree toggles the whole processed set. The button row is aligned with the bottom processing controls.
 
 ### Background and post-normalization controls (bottom row)

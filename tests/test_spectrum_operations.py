@@ -351,11 +351,11 @@ def drop_hdf5_in_raw_data(viewer, path):
         assert viewer.eventFilter(viewer.canvas_raw, event)
         assert event.isAccepted()
         for _ in range(300):
-            if viewer.tree.topLevelItemCount():
+            root = viewer._tree_item_for_hdf5_path(str(path))
+            if root is not None and getattr(viewer, "_hdf5_load_process", None) is None:
                 break
             QTest.qWait(100)
 
-    root = viewer.tree.topLevelItem(0)
     assert root is not None and root.text(0) == path.name
     return root
 
@@ -534,6 +534,284 @@ def test_raw_pair_names_disambiguate_duplicate_titles(viewer, tmp_path):
     viewer.update_plot_processed()
     assert not viewer._drawn_spectra()
     assert not viewer._is_reference_spectrum(f"{path}##a/y")
+
+
+def test_shared_raw_processed_curve_color(viewer, tmp_path, monkeypatch):
+    from matplotlib.colors import to_hex
+    from matplotlib import rcParams
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QApplication, QColorDialog, QStyle, QStyleOptionViewItem, QTreeWidgetItemIterator
+
+    channel = "entry1/measurement/b107a_em_03_ch1"
+    files = [tmp_path / name for name in ("left.h5", "right.h5")]
+    x = np.linspace(400., 410., 33)
+    for i, path in enumerate(files):
+        with h5py.File(path, "w") as file:
+            file["entry1/measurement/pcap_energy_av"] = x
+            file[channel] = x + i
+        assert viewer.load_hdf5_file(path) is not False
+    original = [sha256(path.read_bytes()).digest() for path in files]
+    keys = [f"{path}##{channel}" for path in files]
+    left = []
+    for path in files:
+        node = viewer._tree_item_for_hdf5_path(path)
+        for part in channel.split("/"):
+            node.setExpanded(True)
+            node = next(node.child(i) for i in range(node.childCount()) if node.child(i).text(0) == part)
+        left.append(node)
+        node.setCheckState(0, Qt.CheckState.Checked)
+
+    def row(tree, key):
+        rows = QTreeWidgetItemIterator(tree)
+        while item := rows.value():
+            if item.data(0, Qt.ItemDataRole.UserRole) == key:
+                return item
+            rows += 1
+        pytest.fail(f"Missing curve row: {key}")
+
+    def color(ax, key):
+        return to_hex(viewer.get_line_color_for_key(key, ax))
+
+    def swatch(tree, key):
+        return row(tree, key).icon(0).pixmap(16, 16).toImage().pixelColor(8, 8).name()
+
+    def double_click(tree, key):
+        item = row(tree, key)
+        tree.scrollToItem(item)
+        QApplication.processEvents()
+        rect = tree.visualItemRect(item)
+        assert rect.isValid()
+        QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(rect.left() + 64, rect.center().y()))
+
+    chosen = iter([QColor("#145a78"), QColor(), QColor("#de7123"), QColor("#a63891"), QColor("#346a51")])
+    requests = []
+
+    def choose(initial, parent, title):
+        requests.append(initial.name())
+        assert parent is viewer and title == "Choose curve color"
+        return next(chosen)
+
+    monkeypatch.setattr(QColorDialog, "getColor", choose)
+    viewer.show()
+    QApplication.processEvents()
+    raw, proc = viewer.raw_tree, viewer.proc_tree
+    assert row(raw, keys[0]).text(0) == row(raw, keys[1]).text(0)
+    cycle = rcParams["axes.prop_cycle"].by_key()["color"]
+    assert [color(viewer.raw_ax, key) for key in keys] == [to_hex(cycle[i]) for i in range(2)]
+
+    item = row(raw, keys[0])
+    option = QStyleOptionViewItem()
+    option.initFrom(raw)
+    option.rect = raw.visualItemRect(item)
+    option.features = QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator
+    checkbox = raw.style().subElementRect(QStyle.SubElement.SE_ItemViewItemCheckIndicator, option, raw)
+    assert checkbox.isValid()
+    QTest.mouseDClick(raw.viewport(), Qt.MouseButton.LeftButton, pos=checkbox.center())
+    QApplication.processEvents()
+    assert not requests
+    row(raw, keys[0]).setCheckState(0, Qt.CheckState.Checked)
+    QApplication.processEvents()
+    QTest.mouseDClick(raw.viewport(), Qt.MouseButton.LeftButton,
+                      pos=raw.visualItemRect(row(raw, keys[0]).parent()).center())
+    assert not requests
+    row(raw, keys[0]).parent().setExpanded(True)
+
+    double_click(raw, keys[0])
+    assert requests == [to_hex(cycle[0])]
+    assert color(viewer.raw_ax, keys[0]) == color(viewer.proc_ax, keys[0]) == "#145a78"
+    assert swatch(raw, keys[0]) == swatch(proc, keys[0]) == "#145a78"
+    assert color(viewer.raw_ax, keys[1]) == to_hex(cycle[1])
+    viewer.data_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+    double_click(proc, keys[0])
+    assert requests[-1] == "#145a78"
+    assert color(viewer.proc_ax, keys[0]) == swatch(proc, keys[0]) == "#145a78"
+    double_click(proc, keys[1])
+    assert requests[-1] == to_hex(cycle[1])
+    assert color(viewer.raw_ax, keys[1]) == color(viewer.proc_ax, keys[1]) == "#de7123"
+    assert swatch(raw, keys[1]) == swatch(proc, keys[1]) == "#de7123"
+
+    left[0].setCheckState(0, Qt.CheckState.Unchecked)
+    viewer.update_plot_raw()
+    viewer.update_plot_processed()
+    assert color(viewer.proc_ax, keys[1]) == "#de7123"
+    viewer.combo_bg.setCurrentIndex(viewer.combo_bg.findText("Auto"))
+    viewer.chk_show_without_bg.setChecked(True)
+    assert color(viewer.proc_ax, keys[1]) == "#de7123"
+    viewer.combo_bg.setCurrentIndex(0)
+    viewer.chk_show_without_bg.setChecked(False)
+    left[0].setCheckState(0, Qt.CheckState.Checked)
+    assert color(viewer.raw_ax, keys[0]) == color(viewer.proc_ax, keys[0]) == "#145a78"
+
+    viewer.pass_to_plotted_no_clear()
+    assert set(keys) <= viewer.plotted_lines.keys()
+    plotted_colors = {key: viewer.plotted_lines[key].get_color() for key in keys}
+    assert {to_hex(value) for value in plotted_colors.values()} == {to_hex(value) for value in cycle[:2]}
+    viewer.data_tabs.setCurrentIndex(1)
+    double_click(proc, keys[0])
+    assert color(viewer.proc_ax, keys[0]) == "#a63891"
+    assert {key: viewer.plotted_lines[key].get_color() for key in keys} == plotted_colors
+
+    derived_key = viewer._create_summed_curve(keys, "Color test sum")
+    assert derived_key is not None
+    viewer.data_tabs.setCurrentIndex(1)
+    viewer.update_plot_processed()
+    double_click(proc, derived_key)
+    viewer.update_plot_processed()
+    assert swatch(proc, derived_key) == "#346a51"
+    assert color(viewer.proc_ax, derived_key) == "#346a51"
+
+    viewer.clear_button.click()
+    viewer.data_tabs.setCurrentIndex(0)
+    left[1].setCheckState(0, Qt.CheckState.Checked)
+    assert swatch(raw, keys[1]) == color(viewer.raw_ax, keys[1]) == "#de7123"
+    assert [sha256(path.read_bytes()).digest() for path in files] == original
+
+
+@pytest.mark.parametrize("kind", ["hierarchical", "literature", "legacy"])
+def test_direct_reference_raw_tree_and_clear(viewer, tmp_path, monkeypatch, kind):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QApplication, QTreeWidgetItemIterator
+    from maxiv_exact import data as data_module
+
+    accepted = []
+    monkeypatch.setattr(data_module, "accept_literature_terms", lambda _, terms: accepted.append(terms.path) or True)
+    library_path = tmp_path / "references.h5"
+    experimental_path = tmp_path / "ordinary.h5"
+    groups = [f"spectra/{i:06d}" if kind == "legacy" else f"spectra/Cu/L2,3/CuO/{i:06d}"
+              for i in (1, 2)]
+    x = np.array([930.1, 931.3, 933.0])
+    with h5py.File(library_path, "w") as file:
+        if kind == "literature":
+            file.attrs.update(library_version="2.0", database_role="curated", master_database_version="2.0")
+            file["documentation/disclaimer"] = "Purpose\n\n### Acceptance statement\n\nI accept."
+        else:
+            file.attrs.update(library_version="1.0" if kind == "legacy" else "2.0", created_with="maxiv_exact")
+        for i, group in enumerate(groups):
+            record = file.create_group(group)
+            record.attrs.update(label="CuO reference", element="Cu", edge="L2,3", compound="CuO", x_units="eV")
+            record["x"] = x
+            record["y"] = np.arange(3) + i
+    ordinary = "entry1/measurement"
+    with h5py.File(experimental_path, "w") as file:
+        file[f"{ordinary}/pcap_energy_av"] = [400., 401., 402.]
+        file[f"{ordinary}/b107a_em_03_ch1"] = [2., 3., 4.]
+    original = sha256(library_path.read_bytes()).digest()
+    ref_root = drop_hdf5_in_raw_data(viewer, library_path)
+    ordinary_root = drop_hdf5_in_raw_data(viewer, experimental_path)
+
+    def dataset_item(root, path):
+        item = root
+        current = ""
+        for part in path.split("/"):
+            current = f"{current}/{part}".lstrip("/")
+            item.setExpanded(True)
+            for i in range(item.childCount()):
+                child = item.child(i)
+                payload = child.data(0, Qt.ItemDataRole.UserRole)
+                if isinstance(payload, tuple) and payload[1] == current:
+                    item = child
+                    break
+            else:
+                pytest.fail(f"Missing tree item {current}")
+        return item
+
+    datasets = [dataset_item(ref_root, f"{group}/y") for group in groups]
+    other = dataset_item(ordinary_root, f"{ordinary}/b107a_em_03_ch1")
+    key1, key2 = (f"{library_path}##{group}/y" for group in groups)
+    measurement_key = f"{experimental_path}##{ordinary}/b107a_em_03_ch1"
+
+    def right_rows():
+        rows = {}
+        items = QTreeWidgetItemIterator(viewer.raw_tree)
+        while item := items.value():
+            if key := item.data(0, Qt.ItemDataRole.UserRole):
+                rows[key] = item
+            items += 1
+        return rows
+
+    checked, unchecked = Qt.CheckState.Checked, Qt.CheckState.Unchecked
+    datasets[0].setCheckState(0, checked)
+    assert right_rows()[key1].text(0) == "CuO reference"
+    viewer.clear_button.click()
+    assert datasets[0].checkState(0) == unchecked
+    assert not right_rows() and not viewer.raw_ax.lines
+
+    for item in [*datasets, other]:
+        item.setCheckState(0, checked)
+    rows = right_rows()
+    assert set(rows) == {key1, key2, measurement_key}
+    for key in (key1, key2):
+        assert rows[key].text(0).startswith("CuO reference (")
+        assert key.split("##", 1)[1] in rows[key].toolTip(0)
+        assert rows[key].checkState(0) == checked
+    assert rows[key1].text(0) != rows[key2].text(0)
+    lines = {line.dataset_key: line for line in viewer.raw_ax.lines}
+    assert set(lines) == set(rows)
+    for i, key in enumerate((key1, key2)):
+        np.testing.assert_array_equal(lines[key].get_xdata(), x)
+        np.testing.assert_array_equal(lines[key].get_ydata(), np.arange(3) + i)
+
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QColorDialog
+    monkeypatch.setattr(QColorDialog, "getColor", lambda *_: QColor("#205da1"))
+    viewer.show()
+    QApplication.processEvents()
+    rect = viewer.raw_tree.visualItemRect(rows[key1])
+    QTest.mouseDClick(viewer.raw_tree.viewport(), Qt.MouseButton.LeftButton,
+                      pos=QPoint(rect.left() + 64, rect.center().y()))
+    assert lines[key1].get_color() == "#205da1"
+    assert lines[key2].get_color() != "#205da1"
+
+    rows[key1].setCheckState(0, unchecked)
+    QApplication.processEvents()
+    assert datasets[0].checkState(0) == unchecked
+    assert right_rows()[key1].checkState(0) == unchecked
+    assert {line.dataset_key for line in viewer.raw_ax.lines} == {key2, measurement_key}
+    datasets[0].setCheckState(0, checked)
+    assert right_rows()[key1].checkState(0) == checked
+
+    datasets[1].setCheckState(0, unchecked)
+    assert key2 not in right_rows()
+    assert key2 not in {line.dataset_key for line in viewer.raw_ax.lines}
+    datasets[1].setCheckState(0, checked)
+    region = right_rows()[key1].parent()
+    region.setCheckState(0, unchecked)
+    QApplication.processEvents()
+    assert all(item.checkState(0) == unchecked for item in datasets)
+    right_rows()[key2].setCheckState(0, checked)
+    QApplication.processEvents()
+    assert datasets[1].checkState(0) == checked
+    assert {line.dataset_key for line in viewer.raw_ax.lines} == {key2, measurement_key}
+
+    if kind == "literature":
+        assert accepted == [library_path.resolve()]
+        assert set(viewer.plot_data) == {measurement_key}
+        assert {line.dataset_key for line in viewer.proc_ax.lines} == {measurement_key}
+        assert not viewer._is_reference_spectrum(key2)
+    else:
+        assert not accepted
+        assert set(viewer.plot_data) == {key1, key2, measurement_key}
+
+    viewer.clear_button.click()
+    QApplication.processEvents()
+    assert all(item.checkState(0) == unchecked for item in [*datasets, other])
+    assert not right_rows() and not viewer.raw_ax.lines and not viewer.proc_ax.lines
+    assert not viewer.raw_visibility and not viewer._raw_key_sources and not viewer.plot_data
+    assert not getattr(viewer, "_literature_raw_data", {}) and not viewer._raw_pair_names
+    assert not viewer._raw_reference_ranges
+    assert viewer.tree.topLevelItemCount() == 2
+
+    datasets[0].setCheckState(0, checked)
+    assert right_rows()[key1].text(0) == "CuO reference"
+    assert [line.dataset_key for line in viewer.raw_ax.lines] == [key1]
+    assert viewer.raw_ax.lines[0].get_color() == "#205da1"
+    assert len(accepted) == (kind == "literature")
+    assert sha256(library_path.read_bytes()).digest() == original
 
 
 def test_raw_nested_library_drop_and_metadata(viewer, tmp_path):

@@ -507,6 +507,7 @@ class ProcessedPlotMixin:
 
         if main_line is not None and len(source_keys) == 1:
             main_line.dataset_key = source_keys[0]
+            main_line.set_color(self._get_persistent_curve_color(main_line.dataset_key))
             subtracted = self.chk_show_without_bg.isChecked()
             main_line.processing_state = self._spectrum_processing_state(
                 normalized, background=mode, subtracted=subtracted,

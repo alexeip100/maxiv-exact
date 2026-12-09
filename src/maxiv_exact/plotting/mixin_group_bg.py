@@ -909,7 +909,10 @@ class GroupBackgroundMixin:
                     label=self.shorten_label(hdf5_path),
                     color=self._get_persistent_curve_color(key),
                 )
-                self.proc_ax.plot(x_use, bg, linestyle="--", linewidth=1.2, alpha=0.65, color=line.get_color(), label="_bg")
+                background_line, = self.proc_ax.plot(
+                    x_use, bg, linestyle="--", linewidth=1.2, alpha=0.65, color=line.get_color(), label="_bg",
+                )
+                background_line._spectrum_color_key = key
             try:
                 line.dataset_key = key
                 normalized, auto_complete = input_status[key]

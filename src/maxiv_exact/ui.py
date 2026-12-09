@@ -790,6 +790,7 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
         try: self.raw_tree.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         except Exception: pass
         self.raw_tree.setHeaderHidden(True)
+        self.raw_tree.viewport().installEventFilter(self)
         (self.raw_tree.itemChanged.connect( self.raw_tree_item_changed )) if hasattr(self, 'raw_tree_item_changed') else None
         self.raw_sidebar = QWidget()
         self.raw_sidebar.setProperty("exact_ui_role", "curve_sidebar")
@@ -963,6 +964,7 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
         try: self.proc_tree.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         except Exception: pass
         self.proc_tree.setHeaderHidden(True)
+        self.proc_tree.viewport().installEventFilter(self)
         (self.proc_tree.itemChanged.connect( self.proc_tree_item_changed )) if hasattr(self, 'proc_tree_item_changed') else None
         # Context menu for summed groups in Processed Data tree
         try:
@@ -1605,7 +1607,14 @@ class HDF5Viewer(DataMixin, ProcessingMixin, TreeViewMixin, PlottingMixin, Expor
         return False
 
     def eventFilter(self, obj, event):
-        """Route HDF5 file drops from the tree or plotting canvases to one loader."""
+        """Handle curve color selection and route HDF5 file drops."""
+        if event.type() == QEvent.Type.MouseButtonDblClick:
+            for name in ("raw_tree", "proc_tree"):
+                curve_tree = getattr(self, name, None)
+                if curve_tree is not None and obj is curve_tree.viewport():
+                    if self._curve_tree_double_click(curve_tree, event):
+                        return True
+                    break
         try:
             tree = getattr(self, "tree", None)
             drop_targets = {

@@ -21,5 +21,7 @@ def test_tree_color_conversion_supports_rgb_and_rgba_sequences():
 
 def test_both_raw_and_processed_tree_paths_use_safe_color_conversion():
     text = _treeviews_source()
-    assert text.count("qcolor = _qcolor_from_curve_color(color)") == 2
-    assert text.count("if color is not None:") >= 2
+    assert "_set_curve_swatch(child, self._curve_tree_color(key, self.raw_ax))" in text
+    assert "_set_curve_swatch(child, self._curve_tree_color(key, self.proc_ax))" in text
+    shared = text.split("def _curve_tree_color(", 1)[1].split("def _curve_tree_double_click(", 1)[0]
+    assert "_qcolor_from_curve_color(color)" in shared
