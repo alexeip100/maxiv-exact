@@ -25,7 +25,7 @@ EXACT currently focuses on **HDF5** files used for X-ray absorption spectroscopy
 
 ## Installation
 
-A dedicated **conda environment** is recommended. EXACT 2.7.2 targets **Python 3.14** and **PyQt6**.
+A dedicated **conda environment** is recommended. EXACT 2.7.3 targets **Python 3.14** and **PyQt6**.
 
 Create the environment once. The command below installs the important Qt/scientific dependencies explicitly, including **h5py** (required for HDF5 files):
 
@@ -48,11 +48,11 @@ Then choose **one** installation method.
 1. Open the EXACT repository on GitHub.
 2. Open **Releases** and choose the **Latest** release.
 3. Scroll to the **bottom of the release page** and expand **Assets** if necessary.
-4. Download the file ending in **`.whl`** (for example `maxiv_exact-2.7.2-py3-none-any.whl`).
+4. Download the file ending in **`.whl`** (for example `maxiv_exact-2.7.3-py3-none-any.whl`).
 5. Open a terminal in the folder containing the downloaded wheel and install it:
 
 ```bash
-pip install --no-deps maxiv_exact-2.7.2-py3-none-any.whl
+pip install --no-deps maxiv_exact-2.7.3-py3-none-any.whl
 ```
 
 ### From the source folder

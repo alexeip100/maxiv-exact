@@ -315,6 +315,8 @@ Opens a standalone analysis window for the current **Processed Data** selection.
 **FY Analysis** opens a menu with **FL Map Analysis…** and **SA Correction…**. **FL Map Analysis…** opens an independent fluorescence-detector-map window: inspect the 2D map and emission spectra, select fluorescence ROIs to obtain excitation spectra, and optionally fit emission peaks across the scan. You can send measured ROI spectra or fitted peak-area spectra to Processed Data. A fit is not required to explore ROIs. See **FY Analysis: fluorescence maps and experimental correction** below for the controls, and **How to? → Analyze fluorescence-detector maps (FL Map Analysis)** for the guided workflow. **SA Correction…** is experimental and still work in progress; it displays a confirmation warning before opening.
 
 #### **Pass**
+Colors chosen in Raw Data or Processed Data stay in those tabs. **Pass** assigns colors from the Plotted Data palette.
+
 Sends the visible processed spectra to **Plotted Data**. Each spectrum keeps its displayed intensity values and its own energy grid. Curves already passed are skipped.
 
 **When to use:** you want to style/export from Plotted Data and keep multiple curves together.

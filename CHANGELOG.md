@@ -1,3 +1,11 @@
+## [2.7.3] – 2026-12-09
+
+### Added
+- Double-click a curve name in Raw Data or Processed Data to choose its color. Both tabs share the choice for the current session, including after redraws, processing changes, and reselection.
+
+### Fixed
+- Reference spectra opened directly from HDF5 now appear in the Raw Data curve list with recognizable labels. Visibility stays synchronized across both trees and the plot. Clear all removes the selections and curves while keeping the files open.
+
 ## [2.7.2] – 2026-12-05
 
 ### Added
